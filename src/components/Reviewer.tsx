@@ -87,6 +87,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [cardInfoOpen, setCardInfoOpen] = useState(false);
+  const [confirmExcludeOpen, setConfirmExcludeOpen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [resolvedFront, setResolvedFront] = useState('');
   const [resolvedBack, setResolvedBack] = useState('');
@@ -434,7 +435,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
           <>
             <button
               className="icon-btn"
-              onClick={handleSuspendCard}
+              onClick={() => setConfirmExcludeOpen(true)}
               aria-label={t.excludeCard}
               title={t.excludeCard}
             >
@@ -518,7 +519,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
           </button>
           <button
             className="menu-item"
-            onClick={handleSuspendCard}
+            onClick={() => setConfirmExcludeOpen(true)}
           >
             {t.suspendCard}
           </button>
@@ -652,6 +653,35 @@ export const Reviewer: React.FC<ReviewerProps> = ({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {confirmExcludeOpen && card && (
+        <div className="backdrop" onClick={() => setConfirmExcludeOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">{t.confirmExcludeTitle}</h3>
+            <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              {t.confirmExcludeDesc}
+            </p>
+            <div className="modal-actions">
+              <button
+                className="btn-secondary"
+                onClick={() => setConfirmExcludeOpen(false)}
+              >
+                {t.cancel}
+              </button>
+              <button
+                className="btn-primary"
+                style={{ background: 'var(--btn-again)' }}
+                onClick={async () => {
+                  setConfirmExcludeOpen(false);
+                  await handleSuspendCard();
+                }}
+              >
+                {t.excludeConfirmBtn}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

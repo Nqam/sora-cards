@@ -37,6 +37,7 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
   const [filter, setFilter] = useState<FilterMode>('all');
   const [deckFilter, setDeckFilter] = useState<number | 'all'>(initialDeckId ?? 'all');
   const [previewCard, setPreviewCard] = useState<Card | null>(null);
+  const [confirmExcludeCard, setConfirmExcludeCard] = useState<Card | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const playPreviewSound = async (filename: string) => {
@@ -187,17 +188,14 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
                   aria-label={c.queue === -1 ? t.unsuspendCard : t.excludeCard}
                   onClick={async (e) => {
                     e.stopPropagation();
-                    await onUpdateCard({
-                      ...c,
-                      queue:
-                        c.queue === -1
-                          ? c.state === 0
-                            ? 0
-                            : c.state === 2
-                            ? 2
-                            : 1
-                          : -1,
-                    });
+                    if (c.queue === -1) {
+                      await onUpdateCard({
+                        ...c,
+                        queue: c.state === 0 ? 0 : c.state === 2 ? 2 : 1,
+                      });
+                    } else {
+                      setConfirmExcludeCard(c);
+                    }
                   }}
                 >
                   {c.queue === -1 ? <RotateCcw size={16} /> : <EyeOff size={16} />}
@@ -231,18 +229,53 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
               <button
                 className="btn-secondary"
                 onClick={async () => {
-                  const updated: Card = {
-                    ...previewCard,
-                    queue: previewCard.queue === -1 ? (previewCard.state === 0 ? 0 : previewCard.state === 2 ? 2 : 1) : -1,
-                  };
-                  await onUpdateCard(updated);
-                  setPreviewCard(updated);
+                  if (previewCard.queue === -1) {
+                    const updated: Card = {
+                      ...previewCard,
+                      queue: previewCard.state === 0 ? 0 : previewCard.state === 2 ? 2 : 1,
+                    };
+                    await onUpdateCard(updated);
+                    setPreviewCard(updated);
+                  } else {
+                    setConfirmExcludeCard(previewCard);
+                  }
                 }}
               >
                 {previewCard.queue === -1 ? t.unsuspendCard : t.suspendCard}
               </button>
               <button className="btn-primary" onClick={() => setPreviewCard(null)}>
                 {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmExcludeCard && (
+        <div className="backdrop" onClick={() => setConfirmExcludeCard(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">{t.confirmExcludeTitle}</h3>
+            <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              {t.confirmExcludeDesc}
+            </p>
+            <div className="modal-actions">
+              <button
+                className="btn-secondary"
+                onClick={() => setConfirmExcludeCard(null)}
+              >
+                {t.cancel}
+              </button>
+              <button
+                className="btn-primary"
+                style={{ background: 'var(--btn-again)' }}
+                onClick={async () => {
+                  const updated: Card = { ...confirmExcludeCard, queue: -1 };
+                  setConfirmExcludeCard(null);
+                  await onUpdateCard(updated);
+                  if (previewCard?.id === updated.id) setPreviewCard(updated);
+                }}
+              >
+                {t.excludeConfirmBtn}
               </button>
             </div>
           </div>

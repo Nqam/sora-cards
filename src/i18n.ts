@@ -144,6 +144,10 @@ export const translations = {
     fsrsRetentionLabel: 'Желаемая запоминаемость (%)',
     fsrsStability: 'Стабильность (FSRS)',
     fsrsDifficulty: 'Сложность (FSRS)',
+    confirmExcludeTitle: 'Исключить карточку?',
+    confirmExcludeDesc:
+      'Эта карточка больше не будет попадаться при повторениях. При необходимости её можно вернуть в разделе «Обзор карточек».',
+    excludeConfirmBtn: 'Исключить',
   },
   en: {
     appName: 'SoraCards',
@@ -286,5 +290,9 @@ export const translations = {
     fsrsRetentionLabel: 'Desired retention (%)',
     fsrsStability: 'Stability (FSRS)',
     fsrsDifficulty: 'Difficulty (FSRS)',
+    confirmExcludeTitle: 'Suspend Card?',
+    confirmExcludeDesc:
+      'This card will no longer appear in reviews. You can restore it anytime in Card Browser.',
+    excludeConfirmBtn: 'Suspend',
   },
 } as const;
