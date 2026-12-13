@@ -21,6 +21,8 @@ import {
 } from '../types';
 import {
   getAnkiDayNumber,
+  getRemainingAvailableBeyondLimit,
+  pickAheadPracticeCards,
   pickNextCard,
   previewRatings,
 } from '../core/scheduler';
@@ -46,6 +48,7 @@ interface ReviewerProps {
   onSaveBackup?: () => void;
   onLessonComplete?: () => void;
   onFlushAutoSave?: () => void;
+  onAddExtraCards: (deckId: number, extraNew: number, extraReview: number) => Promise<void>;
 }
 
 interface UndoEntry {
@@ -71,6 +74,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   onSaveBackup,
   onLessonComplete,
   onFlushAutoSave,
+  onAddExtraCards,
 }) => {
   const t = translations[settings.language];
   const deck = decks.find((d) => d.id === deckId);
@@ -84,6 +88,8 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   const [resolvedFront, setResolvedFront] = useState('');
   const [resolvedBack, setResolvedBack] = useState('');
   const [turnKey, setTurnKey] = useState(0);
+  const [extraCountInput, setExtraCountInput] = useState('10');
+  const [practiceQueue, setPracticeQueue] = useState<Card[]>([]);
 
   const cardStartMsRef = useRef(Date.now());
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -93,9 +99,17 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   const lastLogIdRef = useRef(0);
   const lessonCompletedRef = useRef(false);
 
-  const { card, counts, nextLearnWaitMs } = useMemo(
+  const { card: scheduledCard, counts, nextLearnWaitMs } = useMemo(
     () => pickNextCard(deckId, decks, cards, dailyCounts, Date.now(), 5, studiedInSession),
     [deckId, decks, cards, dailyCounts, studiedInSession]
+  );
+
+  const isPracticeMode = !scheduledCard && practiceQueue.length > 0;
+  const card = scheduledCard ?? (practiceQueue[0] ?? null);
+
+  const beyondLimit = useMemo(
+    () => getRemainingAvailableBeyondLimit(deckId, decks, cards, dailyCounts),
+    [deckId, decks, cards, dailyCounts]
   );
 
   const note = useMemo(
@@ -279,6 +293,18 @@ export const Reviewer: React.FC<ReviewerProps> = ({
         state: card.state,
       };
 
+      if (isPracticeMode) {
+        if (rating === 1) {
+          setPracticeQueue((q) => [...q.slice(1), q[0]]);
+        } else {
+          setPracticeQueue((q) => q.slice(1));
+        }
+        setStudiedInSession((c) => c + 1);
+        setTurnKey((k) => k + 1);
+        ratingLockRef.current = false;
+        return;
+      }
+
       const prevCounts = { ...dailyCounts };
       const newCounts = { ...prevCounts };
 
@@ -310,7 +336,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
       await onCardReviewed(nextCard, log, newCounts);
       ratingLockRef.current = false;
     },
-    [card, ratings, dailyCounts, deckId, decks, onCardReviewed]
+    [card, ratings, dailyCounts, deckId, decks, isPracticeMode, onCardReviewed]
   );
 
   const handleUndo = useCallback(async () => {
@@ -414,6 +440,19 @@ export const Reviewer: React.FC<ReviewerProps> = ({
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {isPracticeMode && (
+              <span
+                style={{
+                  fontSize: 11,
+                  padding: '2px 8px',
+                  borderRadius: 10,
+                  background: 'var(--primary)',
+                  color: '#fff',
+                }}
+              >
+                {t.extraPracticeBadge}
+              </span>
+            )}
             {card?.marked && <Star size={16} fill="#fbc02d" color="#fbc02d" />}
             {settings.showTimer && card && (
               <span style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
@@ -477,6 +516,66 @@ export const Reviewer: React.FC<ReviewerProps> = ({
               <p style={{ margin: 0, fontSize: 14, color: 'var(--primary)' }}>
                 {t.congratsWait(Math.max(1, Math.ceil(nextLearnWaitMs / 60_000)))}
               </p>
+            )}
+            {beyondLimit.totalCardsInDeck > 0 && (
+              <div
+                className="stat-card"
+                style={{ width: '100%', maxWidth: 360, textAlign: 'left', marginTop: 6 }}
+              >
+                <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 4 }}>
+                  {t.extraStudyTitle}
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 10 }}>
+                  {t.extraStudyDesc(
+                    beyondLimit.extraNewAvailable,
+                    beyondLimit.extraReviewAvailable
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                  {[5, 10, 20].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`chip ${Number(extraCountInput) === preset ? 'active' : ''}`}
+                      onClick={() => setExtraCountInput(String(preset))}
+                    >
+                      +{preset}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    className="input"
+                    aria-label={t.extraCardsCountLabel}
+                    style={{ width: 84, padding: '6px 10px', textAlign: 'center' }}
+                    value={extraCountInput}
+                    onChange={(e) => setExtraCountInput(e.target.value)}
+                  />
+                </div>
+                <button
+                  className="btn-primary"
+                  style={{ width: '100%' }}
+                  onClick={async () => {
+                    const n = Math.max(1, Math.min(500, Number(extraCountInput) || 10));
+                    if (beyondLimit.extraNewAvailable > 0 || beyondLimit.extraReviewAvailable > 0) {
+                      const addRev = Math.min(n, beyondLimit.extraReviewAvailable);
+                      const addNew = Math.min(n - addRev, beyondLimit.extraNewAvailable);
+                      lessonCompletedRef.current = false;
+                      await onAddExtraCards(deckId, addNew, addRev);
+                    } else {
+                      const ahead = pickAheadPracticeCards(deckId, decks, cards, n);
+                      if (ahead.length > 0) {
+                        lessonCompletedRef.current = false;
+                        setPracticeQueue(ahead);
+                        setTurnKey((k) => k + 1);
+                      }
+                    }
+                  }}
+                >
+                  {t.startExtraLesson(Math.max(1, Math.min(500, Number(extraCountInput) || 10)))}
+                </button>
+              </div>
             )}
             <button className="btn-primary" onClick={onBack}>
               {t.backToDecks}

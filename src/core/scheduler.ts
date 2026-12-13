@@ -370,14 +370,75 @@ export function computeDeckDueCounts(
 
   const rootOpts = rootDeck?.options ?? DEFAULT_DECK_OPTIONS;
   const todayStat = dailyCounts[rootDeckId];
-  const newUsed = todayStat && todayStat.dayNum === todayDay ? todayStat.newStudied : 0;
-  const revUsed = todayStat && todayStat.dayNum === todayDay ? todayStat.reviewStudied : 0;
+  const isToday = Boolean(todayStat && todayStat.dayNum === todayDay);
+  const newUsed = isToday ? todayStat.newStudied : 0;
+  const revUsed = isToday ? todayStat.reviewStudied : 0;
+  const extraNew = isToday ? (todayStat.extraNew ?? 0) : 0;
+  const extraRev = isToday ? (todayStat.extraReview ?? 0) : 0;
 
   return {
-    newCount: Math.min(rawNew, Math.max(0, rootOpts.newPerDay - newUsed)),
+    newCount: Math.min(rawNew, Math.max(0, rootOpts.newPerDay + extraNew - newUsed)),
     learnCount,
-    reviewCount: Math.min(rawReview, Math.max(0, rootOpts.reviewsPerDay - revUsed)),
+    reviewCount: Math.min(rawReview, Math.max(0, rootOpts.reviewsPerDay + extraRev - revUsed)),
   };
+}
+
+export function getRemainingAvailableBeyondLimit(
+  rootDeckId: number,
+  decks: Deck[],
+  cards: Card[],
+  dailyCounts: Record<number, DailyDeckCounts>,
+  nowMs = Date.now()
+): { extraNewAvailable: number; extraReviewAvailable: number; totalCardsInDeck: number } {
+  const todayDay = getAnkiDayNumber(nowMs);
+  const subIds = getSubdeckIds(rootDeckId, decks);
+  const shown = computeDeckDueCounts(rootDeckId, decks, cards, dailyCounts, nowMs);
+
+  let rawNew = 0;
+  let rawReview = 0;
+  let totalCardsInDeck = 0;
+
+  for (const raw of cards) {
+    if (!subIds.has(raw.deckId)) continue;
+    const c = normalizeBuriedCard(raw, todayDay);
+    if (c.queue === -1 || c.queue === -2) continue;
+    totalCardsInDeck++;
+    if (c.queue === 0) rawNew++;
+    else if (c.queue === 2 && c.due <= todayDay) rawReview++;
+  }
+
+  return {
+    extraNewAvailable: Math.max(0, rawNew - shown.newCount),
+    extraReviewAvailable: Math.max(0, rawReview - shown.reviewCount),
+    totalCardsInDeck,
+  };
+}
+
+export function pickAheadPracticeCards(
+  rootDeckId: number,
+  decks: Deck[],
+  cards: Card[],
+  count: number,
+  nowMs = Date.now()
+): Card[] {
+  const todayDay = getAnkiDayNumber(nowMs);
+  const subIds = getSubdeckIds(rootDeckId, decks);
+  const pool: Card[] = [];
+
+  for (const raw of cards) {
+    if (!subIds.has(raw.deckId)) continue;
+    const c = normalizeBuriedCard(raw, todayDay);
+    if (c.queue === -1 || c.queue === -2) continue;
+    pool.push(c);
+  }
+
+  pool.sort((a, b) => {
+    if (a.state !== b.state) return a.state - b.state;
+    if (a.due !== b.due) return a.due - b.due;
+    return a.ivl - b.ivl;
+  });
+
+  return pool.slice(0, Math.max(1, count));
 }
 
 export function pickNextCard(

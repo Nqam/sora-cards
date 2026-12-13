@@ -117,6 +117,8 @@ export interface DailyDeckCounts {
   dayNum: number;
   newStudied: number;
   reviewStudied: number;
+  extraNew?: number;
+  extraReview?: number;
 }
 
 export interface ImportSummary {

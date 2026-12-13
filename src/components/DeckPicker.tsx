@@ -40,6 +40,7 @@ interface DeckPickerProps {
   autoSaveStatus: string;
   onReconnectFile: () => void;
   onSyncDump: () => void;
+  onOpenExtraStudy: (deck: Deck) => void;
 }
 
 export const DeckPicker: React.FC<DeckPickerProps> = ({
@@ -64,6 +65,7 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
   autoSaveStatus,
   onReconnectFile,
   onSyncDump,
+  onOpenExtraStudy,
 }) => {
   const t = translations[lang];
   const [searchOpen, setSearchOpen] = useState(false);
@@ -260,6 +262,16 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
           style={{ left: Math.max(8, menuDeck.x), top: Math.max(8, menuDeck.y) }}
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            className="menu-item"
+            onClick={() => {
+              const d = menuDeck.deck;
+              setMenuDeck(null);
+              onOpenExtraStudy(d);
+            }}
+          >
+            {t.extraLessonMenu}
+          </button>
           <button
             className="menu-item"
             onClick={() => {

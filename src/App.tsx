@@ -14,6 +14,7 @@ import {
 import { storage } from './db/storage';
 import { importApkgFile } from './core/apkgImporter';
 import { loadDemoDeck } from './core/demoDeck';
+import { getAnkiDayNumber, getRemainingAvailableBeyondLimit } from './core/scheduler';
 import {
   AutoSaveStatus,
   autoSaveToLinkedFile,
@@ -59,6 +60,8 @@ export function App() {
   const [browserDeckId, setBrowserDeckId] = useState<number | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [optionsDeck, setOptionsDeck] = useState<Deck | null>(null);
+  const [extraStudyDeck, setExtraStudyDeck] = useState<Deck | null>(null);
+  const [extraDeckCountInput, setExtraDeckCountInput] = useState('10');
   const [addCardOpen, setAddCardOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importState, setImportState] = useState<{
@@ -379,6 +382,39 @@ export function App() {
     await storage.saveSettings(next);
   };
 
+  const handleAddExtraCards = useCallback(
+    async (targetDeckId: number, addNew: number, addReview: number) => {
+      const todayDay = getAnkiDayNumber();
+      const nextCounts = { ...dailyCounts };
+      const targetIds = new Set<number>([targetDeckId]);
+      const deckObj = decks.find((d) => d.id === targetDeckId);
+      if (deckObj) {
+        const parts = deckObj.name.split('::');
+        for (let i = 1; i < parts.length; i++) {
+          const ancName = parts.slice(0, i).join('::');
+          const anc = decks.find((d) => d.name === ancName);
+          if (anc) targetIds.add(anc.id);
+        }
+      }
+      for (const did of targetIds) {
+        const prev = nextCounts[did];
+        const isToday = Boolean(prev && prev.dayNum === todayDay);
+        nextCounts[did] = {
+          dayNum: todayDay,
+          newStudied: isToday ? prev.newStudied : 0,
+          reviewStudied: isToday ? prev.reviewStudied : 0,
+          extraNew: (isToday ? prev.extraNew ?? 0 : 0) + addNew,
+          extraReview: (isToday ? prev.extraReview ?? 0 : 0) + addReview,
+        };
+      }
+      setDailyCounts(nextCounts);
+      await storage.saveDailyCounts(nextCounts);
+      scheduleAutoSave();
+      showToast(t.extraCardsAddedToast(addNew + addReview));
+    },
+    [dailyCounts, decks, scheduleAutoSave, t]
+  );
+
   if (!initialized) return null;
 
   return (
@@ -466,6 +502,7 @@ export function App() {
           onSaveBackup={handleSaveBackupNow}
           onLessonComplete={handleLessonComplete}
           onFlushAutoSave={handleFlushAutoSave}
+          onAddExtraCards={handleAddExtraCards}
         />
       ) : activeTab === 'browser' ? (
         <CardBrowser
@@ -526,6 +563,10 @@ export function App() {
           autoSaveStatus={autoSaveStatus}
           onReconnectFile={handleReconnectFile}
           onSyncDump={handleSyncDump}
+          onOpenExtraStudy={(d) => {
+            setExtraDeckCountInput('10');
+            setExtraStudyDeck(d);
+          }}
         />
       )}
 
@@ -556,6 +597,74 @@ export function App() {
           onClose={() => setOptionsDeck(null)}
           onSave={handleSaveDeckOptions}
         />
+      )}
+
+      {extraStudyDeck && (
+        <div className="backdrop" onClick={() => setExtraStudyDeck(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">
+              {t.extraStudyTitle}: {extraStudyDeck.name.split('::').pop()}
+            </h3>
+            {(() => {
+              const info = getRemainingAvailableBeyondLimit(
+                extraStudyDeck.id,
+                decks,
+                cards,
+                dailyCounts
+              );
+              const n = Math.max(1, Math.min(500, Number(extraDeckCountInput) || 10));
+              return (
+                <>
+                  <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--text-secondary)' }}>
+                    {t.extraStudyDesc(info.extraNewAvailable, info.extraReviewAvailable)}
+                  </p>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+                    {[5, 10, 20].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={`chip ${Number(extraDeckCountInput) === preset ? 'active' : ''}`}
+                        onClick={() => setExtraDeckCountInput(String(preset))}
+                      >
+                        +{preset}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      className="input"
+                      aria-label={t.extraCardsCountLabel}
+                      style={{ width: 90, padding: '6px 10px', textAlign: 'center' }}
+                      value={extraDeckCountInput}
+                      onChange={(e) => setExtraDeckCountInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="modal-actions">
+                    <button className="btn-secondary" onClick={() => setExtraStudyDeck(null)}>
+                      {t.cancel}
+                    </button>
+                    <button
+                      className="btn-primary"
+                      onClick={async () => {
+                        const addRev = Math.min(n, info.extraReviewAvailable);
+                        const addNew = Math.min(n - addRev, info.extraNewAvailable);
+                        const targetId = extraStudyDeck.id;
+                        setExtraStudyDeck(null);
+                        if (addNew + addRev > 0) {
+                          await handleAddExtraCards(targetId, addNew, addRev);
+                        }
+                        setActiveDeckId(targetId);
+                      }}
+                    >
+                      {t.startExtraLesson(n)}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
       )}
 
       {addCardOpen && (

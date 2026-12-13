@@ -121,6 +121,16 @@ export const translations = {
     backupLoaded: (decks: number, cards: number) =>
       `Бэкап загружен! Колод: ${decks}, карточек: ${cards}`,
     backupSavedToast: (name: string) => `Дамп сохранён: ${name}`,
+    extraStudyTitle: 'Дополнительный урок',
+    extraStudyDesc: (availNew: number, availRev: number) =>
+      availNew + availRev > 0
+        ? `Доступно ещё: ${availNew} новых, ${availRev} к повтору`
+        : 'Все дневные карточки пройдены — можно повторить карточки заранее',
+    extraCardsCountLabel: 'Количество карточек',
+    startExtraLesson: (n: number) => `Начать доп. урок (+${n})`,
+    extraLessonMenu: 'Дополнительный урок',
+    extraCardsAddedToast: (n: number) => `Добавлено карточек на сегодня: +${n}`,
+    extraPracticeBadge: 'Доп. повторение',
   },
   en: {
     appName: 'SoraCards',
@@ -240,5 +250,15 @@ export const translations = {
     backupLoaded: (decks: number, cards: number) =>
       `Backup loaded! Decks: ${decks}, Cards: ${cards}`,
     backupSavedToast: (name: string) => `Dump saved: ${name}`,
+    extraStudyTitle: 'Extra Study',
+    extraStudyDesc: (availNew: number, availRev: number) =>
+      availNew + availRev > 0
+        ? `Available: ${availNew} new, ${availRev} review`
+        : 'All daily cards done — practice cards ahead of schedule',
+    extraCardsCountLabel: 'Number of cards',
+    startExtraLesson: (n: number) => `Start Extra Lesson (+${n})`,
+    extraLessonMenu: 'Extra Study',
+    extraCardsAddedToast: (n: number) => `Added +${n} extra cards for today`,
+    extraPracticeBadge: 'Extra Practice',
   },
 } as const;
