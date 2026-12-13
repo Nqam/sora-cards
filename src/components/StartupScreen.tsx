@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { FolderOpen, HardDrive, Play, Save } from 'lucide-react';
+import { FolderOpen, HardDrive, Play, RefreshCw, Save } from 'lucide-react';
 import { Lang, translations } from '../i18n';
 
 interface StartupScreenProps {
@@ -9,6 +9,7 @@ interface StartupScreenProps {
   linkedFileName: string | null;
   askOnStart: boolean;
   onToggleAskOnStart: (val: boolean) => void;
+  onLoadLinkedDump: () => void;
   onPickBackupFile: () => void;
   onFallbackBackupFile: (file: File) => void;
   onChooseSaveLocation: () => void;
@@ -22,6 +23,7 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
   linkedFileName,
   askOnStart,
   onToggleAskOnStart,
+  onLoadLinkedDump,
   onPickBackupFile,
   onFallbackBackupFile,
   onChooseSaveLocation,
@@ -57,7 +59,7 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
 
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 10 }}>
         <img src="./icon.svg" alt="SoraCards" width={72} height={72} />
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>{t.startupTitle}</h1>
+        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{t.startupTitle}</h1>
         <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)', maxWidth: 380, lineHeight: 1.5 }}>
           {t.startupDesc}
         </p>
@@ -99,8 +101,23 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
           margin: '0 auto',
         }}
       >
+        {linkedFileName && (
+          <button className="btn-primary" onClick={onLoadLinkedDump}>
+            <RefreshCw size={18} />
+            {t.loadLinkedDump(linkedFileName)}
+          </button>
+        )}
+
         <button
-          className="btn-primary"
+          className={linkedFileName ? 'btn-secondary' : 'btn-primary'}
+          onClick={onChooseSaveLocation}
+        >
+          <Save size={18} />
+          {t.chooseSaveLocation}
+        </button>
+
+        <button
+          className="btn-secondary"
           onClick={() => {
             if (hasNativePicker) onPickBackupFile();
             else fileRef.current?.click();
@@ -108,11 +125,6 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
         >
           <FolderOpen size={18} />
           {t.chooseBackupFile}
-        </button>
-
-        <button className="btn-secondary" onClick={onChooseSaveLocation}>
-          <Save size={18} />
-          {t.chooseSaveLocation}
         </button>
 
         <button className="btn-secondary" onClick={onContinue}>

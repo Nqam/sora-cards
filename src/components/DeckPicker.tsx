@@ -6,6 +6,7 @@ import {
   Menu,
   MoreVertical,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Sparkles,
@@ -38,6 +39,7 @@ interface DeckPickerProps {
   linkedFileName: string | null;
   autoSaveStatus: string;
   onReconnectFile: () => void;
+  onSyncDump: () => void;
 }
 
 export const DeckPicker: React.FC<DeckPickerProps> = ({
@@ -61,11 +63,12 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
   linkedFileName,
   autoSaveStatus,
   onReconnectFile,
+  onSyncDump,
 }) => {
   const t = translations[lang];
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [fabOpen, setFabOpen] = useState(false);
   const [menuDeck, setMenuDeck] = useState<{ deck: Deck; x: number; y: number } | null>(
     null
@@ -86,18 +89,18 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
       const parts = d.name.split('::');
       for (let i = 1; i < parts.length; i++) {
         const ancestor = parts.slice(0, i).join('::');
-        if (collapsed.has(ancestor)) return false;
+        if (deckNamesSet.has(ancestor) && !expanded.has(ancestor)) return false;
       }
       return true;
     });
-  }, [sortedDecks, collapsed, query]);
+  }, [sortedDecks, expanded, deckNamesSet, query]);
 
   const hasChildren = (deckName: string) =>
     decks.some((d) => d.name.startsWith(deckName + '::'));
 
-  const toggleCollapse = (e: React.MouseEvent, name: string) => {
+  const toggleExpand = (e: React.MouseEvent, name: string) => {
     e.stopPropagation();
-    setCollapsed((prev) => {
+    setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(name)) next.delete(name);
       else next.add(name);
@@ -148,6 +151,15 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
         >
           {searchOpen ? <X size={21} /> : <Search size={21} />}
         </button>
+        <button
+          className="icon-btn icon-btn-badge"
+          onClick={onSyncDump}
+          aria-label={t.syncDump}
+          title={t.syncDump}
+        >
+          <RefreshCw size={20} />
+          {unsavedFileChanges > 0 && <span className="sync-dot" />}
+        </button>
         <button className="icon-btn" onClick={onImportClick} aria-label={t.importApkg}>
           <Upload size={21} />
         </button>
@@ -187,7 +199,7 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
             const shortName = parts[parts.length - 1];
             const counts = computeDeckDueCounts(deck.id, decks, cards, dailyCounts);
             const hasSub = hasChildren(deck.name);
-            const isCollapsed = collapsed.has(deck.name);
+            const isExpanded = expanded.has(deck.name);
 
             return (
               <div
@@ -199,10 +211,11 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
                 {hasSub ? (
                   <button
                     className="deck-chevron"
-                    onClick={(e) => toggleCollapse(e, deck.name)}
+                    style={{ width: 36, height: 36 }}
+                    onClick={(e) => toggleExpand(e, deck.name)}
                     aria-label="Toggle subdecks"
                   >
-                    {isCollapsed ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
+                    {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
                   </button>
                 ) : (
                   <span style={{ width: 12 }} />

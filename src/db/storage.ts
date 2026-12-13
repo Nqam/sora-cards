@@ -309,7 +309,9 @@ export const storage = {
     if (Array.isArray(data.notes)) await putMany('notes', data.notes);
     await putMany('cards', data.cards);
     if (Array.isArray(data.revlog)) await putMany('revlog', data.revlog);
-    if (data.settings) await storage.saveSettings(data.settings);
+    if (data.settings) {
+      await storage.saveSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+    }
     if (data.dailyCounts) await storage.saveDailyCounts(data.dailyCounts);
     return { decksCount: data.decks.length, cardsCount: data.cards.length };
   },

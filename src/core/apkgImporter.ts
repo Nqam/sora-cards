@@ -396,10 +396,55 @@ export async function importApkgFile(
   const parsed = await parseApkgBuffer(buf);
 
   onProgress?.('saving_cards', 35);
-  await storage.putDecks(parsed.decks);
+  // Preserve existing deck options/IDs (by name) and existing card scheduling progress (by card ID)
+  const [existingDecks, existingCards] = await Promise.all([
+    storage.getDecks(),
+    storage.getCards(),
+  ]);
+  const existingDeckByName = new Map(existingDecks.map((d) => [d.name, d]));
+  const existingDeckById = new Map(existingDecks.map((d) => [d.id, d]));
+  const deckIdRemap = new Map<number, number>();
+
+  const mergedDecks = parsed.decks.map((d) => {
+    const byId = existingDeckById.get(d.id);
+    if (byId) {
+      return { ...d, options: byId.options, createdAt: byId.createdAt };
+    }
+    const byName = existingDeckByName.get(d.name);
+    if (byName) {
+      deckIdRemap.set(d.id, byName.id);
+      return { ...d, id: byName.id, options: byName.options, createdAt: byName.createdAt };
+    }
+    return d;
+  });
+
+  const existingCardById = new Map(existingCards.map((c) => [c.id, c]));
+  const mergedCards = parsed.cards.map((c) => {
+    const mappedDeckId = deckIdRemap.get(c.deckId) ?? c.deckId;
+    const prev = existingCardById.get(c.id);
+    if (prev && (prev.reps > 0 || prev.queue !== 0 || prev.marked)) {
+      return {
+        ...c,
+        deckId: mappedDeckId,
+        state: prev.state,
+        queue: prev.queue,
+        due: prev.due,
+        ivl: prev.ivl,
+        factor: prev.factor,
+        reps: prev.reps,
+        lapses: prev.lapses,
+        stepIndex: prev.stepIndex,
+        buriedUntilDay: prev.buriedUntilDay,
+        marked: prev.marked,
+      };
+    }
+    return { ...c, deckId: mappedDeckId };
+  });
+
+  await storage.putDecks(mergedDecks);
   await storage.putNoteTypes(parsed.noteTypes);
   await storage.putNotes(parsed.notes);
-  await storage.putCards(parsed.cards);
+  await storage.putCards(mergedCards);
 
   const mediaKeys = Object.keys(parsed.mediaMap);
   let mediaAdded = 0;

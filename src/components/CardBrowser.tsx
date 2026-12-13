@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Menu, Search, Star, X } from 'lucide-react';
 import { Card, Deck, Note, NoteType } from '../types';
 import { getAnkiDayNumber, getSubdeckIds } from '../core/scheduler';
 import { renderCardContent } from '../core/templateRenderer';
+import { storage } from '../db/storage';
 import { Lang, translations } from '../i18n';
 import { CardFrame } from './CardFrame';
 
@@ -36,6 +37,22 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
   const [filter, setFilter] = useState<FilterMode>('all');
   const [deckFilter, setDeckFilter] = useState<number | 'all'>(initialDeckId ?? 'all');
   const [previewCard, setPreviewCard] = useState<Card | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const playPreviewSound = async (filename: string) => {
+    try {
+      const blob = await storage.getMediaBlob(filename);
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      if (previewAudioRef.current) previewAudioRef.current.pause();
+      const audio = new Audio(url);
+      previewAudioRef.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play().catch(() => {});
+    } catch {
+      // ignore
+    }
+  };
 
   const noteMap = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes]);
   const ntMap = useMemo(() => new Map(noteTypes.map((nt) => [nt.id, nt])), [noteTypes]);
@@ -185,7 +202,7 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
                 html={previewRendered.backHtml}
                 css={previewRendered.css}
                 isDark={isDark}
-                onPlaySound={() => {}}
+                onPlaySound={playPreviewSound}
               />
             </div>
             <div className="modal-actions">

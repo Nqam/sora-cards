@@ -7,6 +7,9 @@ export type AutoSaveStatus =
   | 'needs_permission'
   | 'local_only';
 
+export const BACKUP_JSON_NAME = 'soracards-backup.json';
+export const BACKUP_FULL_NAME = 'soracards-backup.soracards';
+
 export function supportsFileSystemAccess(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -24,6 +27,42 @@ export async function requestPersistentStorage(): Promise<boolean> {
     // ignore
   }
   return false;
+}
+
+export async function loadFromLinkedFileAuto(): Promise<{
+  status: 'no_handle' | 'loaded' | 'needs_permission';
+  fileName?: string;
+  summary?: { decksCount: number; cardsCount: number; mediaCount: number };
+}> {
+  const handle = await storage.getSavedFileHandle();
+  if (!handle) return { status: 'no_handle' };
+  try {
+    const perm = await handle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') {
+      return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
+    }
+    const file: File = await handle.getFile();
+    if (file.size === 0) {
+      return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
+    }
+    const summary = await storage.importBackupFile(file);
+    return { status: 'loaded', fileName: file.name, summary };
+  } catch {
+    return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
+  }
+}
+
+export async function loadFromLinkedFileWithGesture(): Promise<{
+  fileName: string;
+  summary: { decksCount: number; cardsCount: number; mediaCount: number };
+} | null> {
+  const handle = await storage.getSavedFileHandle();
+  if (!handle) return null;
+  const perm = await handle.requestPermission({ mode: 'readwrite' });
+  if (perm !== 'granted') return null;
+  const file: File = await handle.getFile();
+  const summary = await storage.importBackupFile(file);
+  return { fileName: file.name, summary };
 }
 
 export async function pickOpenBackupFile(): Promise<{
@@ -70,10 +109,7 @@ export async function pickOpenBackupFile(): Promise<{
 export async function chooseSaveLocationAndSave(
   includeMedia = false
 ): Promise<{ fileName: string; linkedForAutoSave: boolean } | null> {
-  const dateStr = new Date().toISOString().slice(0, 10);
-  const suggestedName = includeMedia
-    ? `soracards-full-${dateStr}.soracards`
-    : `soracards-backup-${dateStr}.json`;
+  const suggestedName = includeMedia ? BACKUP_FULL_NAME : BACKUP_JSON_NAME;
 
   if (supportsFileSystemAccess()) {
     try {
@@ -86,7 +122,7 @@ export async function chooseSaveLocationAndSave(
                 accept: { 'application/zip': ['.soracards'] },
               }
             : {
-                description: 'SoraCards Progress Backup (.json)',
+                description: 'SoraCards Dump (.json)',
                 accept: { 'application/json': ['.json'] },
               },
         ],
@@ -113,7 +149,7 @@ export async function chooseSaveLocationAndSave(
     }
   }
 
-  // iOS Safari / Mobile fallback: Web Share API (Save to Files in any chosen folder) -> <a download>
+  // iOS Safari / Mobile fallback: Web Share API (Save to Files) -> <a download>
   const blob = includeMedia
     ? await storage.exportBackupZipBlob()
     : new Blob([await storage.exportBackupJson()], { type: 'application/json' });
@@ -128,7 +164,6 @@ export async function chooseSaveLocationAndSave(
     }
   } catch (err: any) {
     if (err?.name === 'AbortError') return null;
-    // fall through to download
   }
 
   const url = URL.createObjectURL(blob);
@@ -140,36 +175,44 @@ export async function chooseSaveLocationAndSave(
   return { fileName: suggestedName, linkedForAutoSave: false };
 }
 
-export async function autoSaveToLinkedFile(): Promise<AutoSaveStatus> {
+export async function syncToLinkedFileNow(
+  allowPrompt = false
+): Promise<{ status: AutoSaveStatus; fileName?: string }> {
   const handle = await storage.getSavedFileHandle();
-  if (!handle) return 'local_only';
+  if (!handle) {
+    if (!allowPrompt) return { status: 'local_only' };
+    const chosen = await chooseSaveLocationAndSave(false);
+    if (!chosen) return { status: 'local_only' };
+    return {
+      status: chosen.linkedForAutoSave ? 'saved' : 'local_only',
+      fileName: chosen.fileName,
+    };
+  }
+
   try {
-    const perm = await handle.queryPermission({ mode: 'readwrite' });
-    if (perm !== 'granted') return 'needs_permission';
+    let perm = await handle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted' && allowPrompt) {
+      perm = await handle.requestPermission({ mode: 'readwrite' });
+    }
+    if (perm !== 'granted') {
+      return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
+    }
     const json = await storage.exportBackupJson();
     const writable = await handle.createWritable();
     await writable.write(json);
     await writable.close();
-    return 'saved';
+    return { status: 'saved', fileName: handle.name || BACKUP_JSON_NAME };
   } catch {
-    return 'needs_permission';
+    return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
   }
 }
 
+export async function autoSaveToLinkedFile(): Promise<AutoSaveStatus> {
+  const res = await syncToLinkedFileNow(false);
+  return res.status;
+}
+
 export async function requestLinkedFilePermission(): Promise<boolean> {
-  const handle = await storage.getSavedFileHandle();
-  if (!handle) return false;
-  try {
-    const perm = await handle.requestPermission({ mode: 'readwrite' });
-    if (perm === 'granted') {
-      const json = await storage.exportBackupJson();
-      const writable = await handle.createWritable();
-      await writable.write(json);
-      await writable.close();
-      return true;
-    }
-  } catch {
-    // ignore
-  }
-  return false;
+  const res = await syncToLinkedFileNow(true);
+  return res.status === 'saved';
 }

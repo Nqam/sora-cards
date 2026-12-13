@@ -44,6 +44,8 @@ interface ReviewerProps {
   onUpdateCard: (card: Card) => Promise<void>;
   onOpenDeckOptions: (deck: Deck) => void;
   onSaveBackup?: () => void;
+  onLessonComplete?: () => void;
+  onFlushAutoSave?: () => void;
 }
 
 interface UndoEntry {
@@ -67,6 +69,8 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   onUpdateCard,
   onOpenDeckOptions,
   onSaveBackup,
+  onLessonComplete,
+  onFlushAutoSave,
 }) => {
   const t = translations[settings.language];
   const deck = decks.find((d) => d.id === deckId);
@@ -79,10 +83,15 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [resolvedFront, setResolvedFront] = useState('');
   const [resolvedBack, setResolvedBack] = useState('');
+  const [turnKey, setTurnKey] = useState(0);
 
   const cardStartMsRef = useRef(Date.now());
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioSessionRef = useRef(0);
   const blobUrlsRef = useRef<string[]>([]);
+  const ratingLockRef = useRef(false);
+  const lastLogIdRef = useRef(0);
+  const lessonCompletedRef = useRef(false);
 
   const { card, counts, nextLearnWaitMs } = useMemo(
     () => pickNextCard(deckId, decks, cards, dailyCounts, Date.now(), 5, studiedInSession),
@@ -107,7 +116,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
     return renderCardContent(card, note, noteType, cardDeck.name, typedAnswer);
   }, [card, note, noteType, cardDeck, typedAnswer]);
 
-  const playSound = useCallback(async (filename: string) => {
+  const playSound = useCallback(async (filename: string): Promise<void> => {
     try {
       const blob = await storage.getMediaBlob(filename);
       if (!blob) return;
@@ -117,8 +126,15 @@ export const Reviewer: React.FC<ReviewerProps> = ({
       }
       const audio = new Audio(url);
       audioRef.current = audio;
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play().catch(() => {});
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        audio.onended = done;
+        audio.onerror = done;
+        audio.play().catch(done);
+      });
     } catch {
       // ignore playback restrictions
     }
@@ -126,20 +142,40 @@ export const Reviewer: React.FC<ReviewerProps> = ({
 
   const playSoundQueue = useCallback(
     async (sounds: string[]) => {
+      const session = ++audioSessionRef.current;
       for (const s of sounds) {
+        if (audioSessionRef.current !== session) break;
         await playSound(s);
       }
     },
     [playSound]
   );
 
-  // Resolve media URLs and reset timer when card changes
+  // Stop audio and revoke blob URLs on unmount
   useEffect(() => {
+    return () => {
+      audioSessionRef.current++;
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      blobUrlsRef.current = [];
+    };
+  }, []);
+
+  // Resolve media URLs and reset timer when card or turn changes
+  useEffect(() => {
+    audioSessionRef.current++;
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
     blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     blobUrlsRef.current = [];
     setShowAnswer(false);
     setTypedAnswer('');
     setElapsedSec(0);
+    ratingLockRef.current = false;
     cardStartMsRef.current = Date.now();
 
     if (!rendered) {
@@ -174,7 +210,17 @@ export const Reviewer: React.FC<ReviewerProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card?.id]);
+  }, [card?.id, turnKey]);
+
+  // Trigger automatic dump save when lesson finishes
+  useEffect(() => {
+    if (!card && studiedInSession > 0 && !lessonCompletedRef.current) {
+      lessonCompletedRef.current = true;
+      onLessonComplete?.();
+    } else if (card) {
+      lessonCompletedRef.current = false;
+    }
+  }, [card, studiedInSession, onLessonComplete]);
 
   // Update back HTML if typedAnswer changes before flip
   useEffect(() => {
@@ -210,14 +256,17 @@ export const Reviewer: React.FC<ReviewerProps> = ({
 
   const handleRate = useCallback(
     async (rating: Rating) => {
-      if (!card || !ratings) return;
+      if (!card || !ratings || ratingLockRef.current) return;
+      ratingLockRef.current = true;
       const nowMs = Date.now();
+      const logId = Math.max(nowMs, lastLogIdRef.current + 1);
+      lastLogIdRef.current = logId;
       const todayDay = getAnkiDayNumber(nowMs);
       const timeMs = Math.min(60_000, Math.max(200, nowMs - cardStartMsRef.current));
       const nextCard = ratings[rating].nextCard;
 
       const log: ReviewLog = {
-        id: nowMs,
+        id: logId,
         cardId: card.id,
         deckId: card.deckId,
         timestamp: nowMs,
@@ -231,25 +280,44 @@ export const Reviewer: React.FC<ReviewerProps> = ({
       };
 
       const prevCounts = { ...dailyCounts };
-      const cur = prevCounts[deckId] && prevCounts[deckId].dayNum === todayDay
-        ? { ...prevCounts[deckId] }
-        : { dayNum: todayDay, newStudied: 0, reviewStudied: 0 };
+      const newCounts = { ...prevCounts };
 
-      if (card.state === 0) cur.newStudied += 1;
-      else if (card.state === 2) cur.reviewStudied += 1;
+      // Increment daily counts for the card's deck and all its ancestor decks
+      const targetDeckIds = new Set<number>([deckId, card.deckId]);
+      const cardDeckObj = decks.find((d) => d.id === card.deckId);
+      if (cardDeckObj) {
+        const parts = cardDeckObj.name.split('::');
+        for (let i = 1; i < parts.length; i++) {
+          const ancName = parts.slice(0, i).join('::');
+          const anc = decks.find((d) => d.name === ancName);
+          if (anc) targetDeckIds.add(anc.id);
+        }
+      }
 
-      const newCounts = { ...prevCounts, [deckId]: cur };
+      for (const did of targetDeckIds) {
+        const cur =
+          newCounts[did] && newCounts[did].dayNum === todayDay
+            ? { ...newCounts[did] }
+            : { dayNum: todayDay, newStudied: 0, reviewStudied: 0 };
+        if (card.state === 0) cur.newStudied += 1;
+        else if (card.state === 2) cur.reviewStudied += 1;
+        newCounts[did] = cur;
+      }
+
       setUndoStack((s) => [...s.slice(-19), { prevCard: card, logId: log.id, prevCounts }]);
       setStudiedInSession((c) => c + 1);
+      setTurnKey((k) => k + 1);
       await onCardReviewed(nextCard, log, newCounts);
+      ratingLockRef.current = false;
     },
-    [card, ratings, dailyCounts, deckId, onCardReviewed]
+    [card, ratings, dailyCounts, deckId, decks, onCardReviewed]
   );
 
   const handleUndo = useCallback(async () => {
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
     setUndoStack((s) => s.slice(0, -1));
+    setTurnKey((k) => k + 1);
     await onUndoReview(last.prevCard, last.logId, last.prevCounts);
   }, [undoStack, onUndoReview]);
 
@@ -286,7 +354,14 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   return (
     <>
       <header className="appbar">
-        <button className="icon-btn" onClick={onBack} aria-label="Back">
+        <button
+          className="icon-btn"
+          onClick={() => {
+            onFlushAutoSave?.();
+            onBack();
+          }}
+          aria-label="Back"
+        >
           <ArrowLeft size={22} />
         </button>
         <div className="appbar-title">{deckShortName}</div>

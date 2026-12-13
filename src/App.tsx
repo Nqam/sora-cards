@@ -18,9 +18,12 @@ import {
   AutoSaveStatus,
   autoSaveToLinkedFile,
   chooseSaveLocationAndSave,
+  loadFromLinkedFileAuto,
+  loadFromLinkedFileWithGesture,
   pickOpenBackupFile,
   requestLinkedFilePermission,
   requestPersistentStorage,
+  syncToLinkedFileNow,
 } from './core/backupManager';
 import { translations } from './i18n';
 import { StartupScreen } from './components/StartupScreen';
@@ -110,13 +113,32 @@ export function App() {
 
   useEffect(() => {
     requestPersistentStorage();
-    loadAll().then((s) => {
+    (async () => {
+      let s = await loadAll();
+      const autoLoad = await loadFromLinkedFileAuto();
+      if (autoLoad.status === 'loaded') {
+        s = await loadAll();
+        setAutoSaveStatus('saved');
+        if (autoLoad.fileName) setLinkedFileName(autoLoad.fileName);
+        if (autoLoad.summary) {
+          showToast(
+            translations[s.language].backupLoaded(
+              autoLoad.summary.decksCount,
+              autoLoad.summary.cardsCount
+            )
+          );
+        }
+      } else if (autoLoad.status === 'needs_permission') {
+        setAutoSaveStatus('needs_permission');
+        if (autoLoad.fileName) setLinkedFileName(autoLoad.fileName);
+      }
       const alreadyEntered = sessionStorage.getItem('soracards_session_started') === '1';
       if (!alreadyEntered && s.askBackupOnStart !== false) {
         setShowStartup(true);
       }
       setInitialized(true);
-    });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadAll]);
 
   const showToast = (msg: string) => {
@@ -178,6 +200,49 @@ export function App() {
       if (linkedFileName) showToast(t.autoSavedToFile(linkedFileName));
     }
   };
+
+  const handleSyncDump = async () => {
+    try {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      const res = await syncToLinkedFileNow(true);
+      setAutoSaveStatus(res.status);
+      if (res.fileName) {
+        setLinkedFileName(res.fileName);
+        setUnsavedFileChanges(0);
+        showToast(t.dumpSyncedToast(res.fileName));
+      }
+    } catch (err) {
+      alert(String(err));
+    }
+  };
+
+  const handleLessonComplete = useCallback(async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const res = await syncToLinkedFileNow(false);
+    setAutoSaveStatus(res.status);
+    if (res.status === 'saved') {
+      setUnsavedFileChanges(0);
+      showToast(t.lessonSavedToast);
+    }
+  }, [t.lessonSavedToast]);
+
+  const handleFlushAutoSave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const res = await syncToLinkedFileNow(false);
+    setAutoSaveStatus(res.status);
+    if (res.status === 'saved') {
+      setUnsavedFileChanges(0);
+    }
+  }, []);
 
   const handleImportChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -336,6 +401,21 @@ export function App() {
           onToggleAskOnStart={(val) =>
             handleUpdateSettings({ ...settings, askBackupOnStart: val })
           }
+          onLoadLinkedDump={async () => {
+            try {
+              const res = await loadFromLinkedFileWithGesture();
+              if (res) {
+                setLinkedFileName(res.fileName);
+                setAutoSaveStatus('saved');
+                setUnsavedFileChanges(0);
+                await loadAll();
+                showToast(t.backupLoaded(res.summary.decksCount, res.summary.cardsCount));
+                enterApp();
+              }
+            } catch (err) {
+              alert(String(err));
+            }
+          }}
           onPickBackupFile={async () => {
             try {
               const res = await pickOpenBackupFile();
@@ -362,7 +442,10 @@ export function App() {
               alert(String(err));
             }
           }}
-          onChooseSaveLocation={handleSaveBackupNow}
+          onChooseSaveLocation={async () => {
+            await handleSaveBackupNow();
+            enterApp();
+          }}
           onContinue={enterApp}
         />
       ) : activeDeckId !== null ? (
@@ -381,6 +464,8 @@ export function App() {
           onUpdateCard={handleUpdateCard}
           onOpenDeckOptions={(d) => setOptionsDeck(d)}
           onSaveBackup={handleSaveBackupNow}
+          onLessonComplete={handleLessonComplete}
+          onFlushAutoSave={handleFlushAutoSave}
         />
       ) : activeTab === 'browser' ? (
         <CardBrowser
@@ -440,6 +525,7 @@ export function App() {
           linkedFileName={linkedFileName}
           autoSaveStatus={autoSaveStatus}
           onReconnectFile={handleReconnectFile}
+          onSyncDump={handleSyncDump}
         />
       )}
 
