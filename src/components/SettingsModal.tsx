@@ -1,4 +1,5 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { AppSettings } from '../types';
 import { translations } from '../i18n';
 import { storage } from '../db/storage';
@@ -27,6 +28,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const t = translations[settings.language];
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const [updating, setUpdating] = useState(false);
+
+  const handleUpdateApp = async () => {
+    setUpdating(true);
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(
+          regs.map(async (r) => {
+            await r.update().catch(() => {});
+            await r.unregister().catch(() => {});
+          })
+        );
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {
+      // ignore and reload
+    }
+    window.location.reload();
+  };
 
   const handleSaveJson = async () => {
     try {
@@ -166,6 +190,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
           <button className="btn-secondary" onClick={handleRestoreClick}>
             {t.backupRestore}
+          </button>
+          <button
+            className="btn-secondary"
+            disabled={updating}
+            onClick={handleUpdateApp}
+          >
+            <RefreshCw size={16} />
+            {updating ? t.updatingApp : `${t.updateApp} (v1.4.0)`}
           </button>
           <input
             ref={backupInputRef}

@@ -131,6 +131,8 @@ export const translations = {
     extraLessonMenu: 'Дополнительный урок',
     extraCardsAddedToast: (n: number) => `Добавлено карточек на сегодня: +${n}`,
     extraPracticeBadge: 'Доп. повторение',
+    updateApp: 'Обновить приложение',
+    updatingApp: 'Обновление...',
   },
   en: {
     appName: 'SoraCards',
@@ -260,5 +262,7 @@ export const translations = {
     extraLessonMenu: 'Extra Study',
     extraCardsAddedToast: (n: number) => `Added +${n} extra cards for today`,
     extraPracticeBadge: 'Extra Practice',
+    updateApp: 'Update App',
+    updatingApp: 'Updating...',
   },
 } as const;
