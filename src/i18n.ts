@@ -2,7 +2,7 @@ export type Lang = 'ru' | 'en';
 
 export const translations = {
   ru: {
-    appName: 'AnkiDroid',
+    appName: 'SoraCards',
     decks: 'Колоды',
     cardBrowser: 'Обзор карточек',
     statistics: 'Статистика',
@@ -12,9 +12,9 @@ export const translations = {
     search: 'Поиск...',
     studiedToday: (cards: number, mins: number) =>
       `Изучено ${cards} карт. за ${mins} мин сегодня`,
-    noDecksTitle: 'Добро пожаловать в AnkiDroid Web',
+    noDecksTitle: 'Добро пожаловать в SoraCards',
     noDecksDesc:
-      'Импортируйте любой .apkg файл с карточками Anki или загрузите демо-колоду для проверки.',
+      'Импортируйте любой .apkg пакет с карточками или загрузите демо-колоду для проверки.',
     importButton: 'Импортировать .apkg',
     loadDemo: 'Загрузить демо-колоду',
     iosHintTitle: 'Установить на iPhone',
@@ -99,7 +99,7 @@ export const translations = {
     matureSuspended: 'Исключённые',
   },
   en: {
-    appName: 'AnkiDroid',
+    appName: 'SoraCards',
     decks: 'Decks',
     cardBrowser: 'Card Browser',
     statistics: 'Statistics',
@@ -109,9 +109,9 @@ export const translations = {
     search: 'Search...',
     studiedToday: (cards: number, mins: number) =>
       `Studied ${cards} cards in ${mins} min today`,
-    noDecksTitle: 'Welcome to AnkiDroid Web',
+    noDecksTitle: 'Welcome to SoraCards',
     noDecksDesc:
-      'Import any Anki .apkg package or load the built-in demo deck to get started.',
+      'Import any .apkg flashcard package or load the built-in demo deck to get started.',
     importButton: 'Import .apkg',
     loadDemo: 'Load Demo Deck',
     iosHintTitle: 'Install on iPhone',

@@ -9,7 +9,7 @@ import {
   ReviewLog,
 } from '../types';
 
-const DB_NAME = 'ankidroid_web_db';
+const DB_NAME = 'sora_cards_db';
 const DB_VERSION = 1;
 
 let dbPromise: Promise<IDBDatabase> | null = null;

@@ -1,7 +1,7 @@
 {
-  "name": "AnkiDroid Web",
-  "short_name": "AnkiDroid",
-  "description": "Mobile-first AnkiDroid web clone with .apkg support and SM-2 spaced repetition",
+  "name": "SoraCards",
+  "short_name": "SoraCards",
+  "description": "Mobile-first spaced repetition flashcard PWA supporting .apkg packages",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

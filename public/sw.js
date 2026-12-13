@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ankidroid-web-v1';
+const CACHE_NAME = 'sora-cards-v1';
 const APP_SHELL = [
   './',
   './index.html',

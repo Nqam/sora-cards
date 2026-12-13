@@ -6,8 +6,12 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <g transform="translate(256 264) rotate(-12) translate(-256 -264)">
-    <path d="M256 96 L300 188 L400 202 L326 272 L344 372 L256 324 L168 372 L186 272 L112 202 L212 188 Z"
-          fill="#FFFFFF" stroke="#E3F2FD" stroke-width="18" stroke-linejoin="round"/>
+  <g transform="translate(256 256) rotate(-8) translate(-256 -256)">
+    <rect x="136" y="112" width="232" height="288" rx="28" fill="rgba(255,255,255,0.45)"/>
+  </g>
+  <g transform="translate(256 256) rotate(4) translate(-256 -256)">
+    <rect x="148" y="116" width="232" height="288" rx="28" fill="#FFFFFF"/>
+    <rect x="186" y="196" width="156" height="22" rx="11" fill="#2196F3"/>
+    <rect x="186" y="242" width="112" height="18" rx="9" fill="#90CAF9"/>
   </g>
 </svg>
