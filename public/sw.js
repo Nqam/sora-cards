@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sora-cards-v1';
+const CACHE_NAME = 'sora-cards-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -29,7 +29,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML/JS/CSS, cache-fallback for offline
+  // Network-first, cache-fallback for offline (only return index.html for navigation requests)
   event.respondWith(
     fetch(req)
       .then((res) => {
@@ -39,6 +39,12 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+      .catch(() =>
+        caches.match(req).then((cached) => {
+          if (cached) return cached;
+          if (req.mode === 'navigate') return caches.match('./index.html');
+          return new Response('Offline', { status: 503, statusText: 'Offline' });
+        })
+      )
   );
 });

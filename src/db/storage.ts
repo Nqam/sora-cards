@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import {
   AppSettings,
   Card,
@@ -135,6 +136,46 @@ export const storage = {
     entries: { name: string; blob: Blob }[],
     onChunk?: (d: number, t: number) => void
   ) => putMany('media', entries, 50, onChunk),
+  getMediaAll: () => getAll<{ name: string; blob: Blob }>('media'),
+
+  async getLocalSummary(): Promise<{
+    decksCount: number;
+    cardsCount: number;
+    revlogsCount: number;
+  }> {
+    const [decks, cards, revlogs] = await Promise.all([
+      getAll<Deck>('decks'),
+      getAll<Card>('cards'),
+      getAll<ReviewLog>('revlog'),
+    ]);
+    return {
+      decksCount: decks.length,
+      cardsCount: cards.length,
+      revlogsCount: revlogs.length,
+    };
+  },
+
+  async getSavedFileHandle(): Promise<any | null> {
+    try {
+      const db = await openDB();
+      const tx = db.transaction('meta', 'readonly');
+      const row = await reqPromise<{ key: string; value: any } | undefined>(
+        tx.objectStore('meta').get('backupFileHandle')
+      );
+      return row ? row.value : null;
+    } catch {
+      return null;
+    }
+  },
+  async saveFileHandle(handle: any): Promise<void> {
+    await putOne('meta', { key: 'backupFileHandle', value: handle });
+  },
+  async clearFileHandle(): Promise<void> {
+    const db = await openDB();
+    const tx = db.transaction('meta', 'readwrite');
+    tx.objectStore('meta').delete('backupFileHandle');
+    await txDone(tx);
+  },
 
   // Review logs
   getRevlogs: () => getAll<ReviewLog>('revlog'),
@@ -244,10 +285,24 @@ export const storage = {
     });
   },
 
-  async importBackupJson(jsonStr: string): Promise<void> {
+  async importBackupJson(
+    jsonStr: string,
+    replaceExisting = true
+  ): Promise<{ decksCount: number; cardsCount: number }> {
     const data = JSON.parse(jsonStr);
     if (!data || !Array.isArray(data.decks) || !Array.isArray(data.cards)) {
       throw new Error('Invalid backup file format');
+    }
+    if (replaceExisting) {
+      const db = await openDB();
+      const tx = db.transaction(
+        ['decks', 'noteTypes', 'notes', 'cards', 'revlog'],
+        'readwrite'
+      );
+      for (const s of ['decks', 'noteTypes', 'notes', 'cards', 'revlog']) {
+        tx.objectStore(s).clear();
+      }
+      await txDone(tx);
     }
     await putMany('decks', data.decks);
     if (Array.isArray(data.noteTypes)) await putMany('noteTypes', data.noteTypes);
@@ -256,6 +311,63 @@ export const storage = {
     if (Array.isArray(data.revlog)) await putMany('revlog', data.revlog);
     if (data.settings) await storage.saveSettings(data.settings);
     if (data.dailyCounts) await storage.saveDailyCounts(data.dailyCounts);
+    return { decksCount: data.decks.length, cardsCount: data.cards.length };
+  },
+
+  async exportBackupZipBlob(): Promise<Blob> {
+    const zip = new JSZip();
+    const json = await storage.exportBackupJson();
+    zip.file('data.json', json);
+    const mediaList = await storage.getMediaAll();
+    const mediaFolder = zip.folder('media');
+    if (mediaFolder) {
+      for (const m of mediaList) {
+        mediaFolder.file(m.name, m.blob);
+      }
+    }
+    return zip.generateAsync({
+      type: 'blob',
+      compression: 'STORE',
+    });
+  },
+
+  async importBackupFile(
+    file: File | Blob
+  ): Promise<{ decksCount: number; cardsCount: number; mediaCount: number }> {
+    const header = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    const isZip = header.length >= 2 && header[0] === 0x50 && header[1] === 0x4b;
+
+    if (!isZip) {
+      const text = await file.text();
+      const res = await storage.importBackupJson(text, true);
+      return { ...res, mediaCount: 0 };
+    }
+
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const dataEntry = zip.file('data.json');
+    if (!dataEntry) {
+      throw new Error('Invalid .soracards archive: data.json not found');
+    }
+    const jsonText = await dataEntry.async('string');
+    const res = await storage.importBackupJson(jsonText, true);
+
+    const mediaFiles = Object.values(zip.files).filter(
+      (f) => !f.dir && f.name.startsWith('media/')
+    );
+    let mediaCount = 0;
+    const batch: { name: string; blob: Blob }[] = [];
+    for (let i = 0; i < mediaFiles.length; i++) {
+      const entry = mediaFiles[i];
+      const name = entry.name.slice('media/'.length);
+      if (!name) continue;
+      const blob = await entry.async('blob');
+      batch.push({ name, blob });
+      mediaCount++;
+      if (batch.length >= 50 || i === mediaFiles.length - 1) {
+        await storage.putMediaBatch(batch.splice(0, batch.length));
+      }
+    }
+    return { ...res, mediaCount };
   },
 
   async clearAllData(): Promise<void> {

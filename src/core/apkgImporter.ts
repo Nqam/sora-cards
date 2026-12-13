@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import initSqlJs, { Database, SqlJsStatic } from 'sql.js';
+import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import { decompress as zstdDecompress } from 'fzstd';
 import {
   Card,
@@ -19,15 +20,60 @@ import { storage } from '../db/storage';
 
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
 
+async function loadWasmBinary(): Promise<Uint8Array> {
+  const baseHref =
+    typeof document !== 'undefined'
+      ? document.baseURI.endsWith('/')
+        ? document.baseURI
+        : document.baseURI + '/'
+      : '';
+  const candidates = Array.from(
+    new Set(
+      [
+        sqlWasmUrl,
+        baseHref ? new URL('./sql-wasm.wasm', baseHref).href : '',
+        './sql-wasm.wasm',
+      ].filter(Boolean)
+    )
+  );
+
+  let lastErr: unknown = null;
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        lastErr = new Error(`HTTP ${res.status} for ${url}`);
+        continue;
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      // Verify WASM magic header: \0asm
+      if (
+        bytes.length >= 4 &&
+        bytes[0] === 0x00 &&
+        bytes[1] === 0x61 &&
+        bytes[2] === 0x73 &&
+        bytes[3] === 0x6d
+      ) {
+        return bytes;
+      }
+      lastErr = new Error(`Invalid WASM header from ${url}`);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(
+    `Failed to load SQLite WASM: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`
+  );
+}
+
 function getSqlJs(): Promise<SqlJsStatic> {
   if (!sqlJsPromise) {
-    sqlJsPromise = initSqlJs({
-      locateFile: (file: string) => {
-        if (typeof window !== 'undefined') {
-          return new URL(`./${file}`, window.location.href).href;
-        }
-        return file;
-      },
+    sqlJsPromise = (async () => {
+      const wasmBinary = await loadWasmBinary();
+      return initSqlJs({ wasmBinary });
+    })().catch((err) => {
+      sqlJsPromise = null;
+      throw err;
     });
   }
   return sqlJsPromise;

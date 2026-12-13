@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   MoreVertical,
+  Save,
   Star,
   Undo2,
   Volume2,
@@ -42,6 +43,7 @@ interface ReviewerProps {
   onUndoReview: (prevCard: Card, logId: number, prevCounts: Record<number, DailyDeckCounts>) => Promise<void>;
   onUpdateCard: (card: Card) => Promise<void>;
   onOpenDeckOptions: (deck: Deck) => void;
+  onSaveBackup?: () => void;
 }
 
 interface UndoEntry {
@@ -64,6 +66,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   onUndoReview,
   onUpdateCard,
   onOpenDeckOptions,
+  onSaveBackup,
 }) => {
   const t = translations[settings.language];
   const deck = decks.find((d) => d.id === deckId);
@@ -403,6 +406,11 @@ export const Reviewer: React.FC<ReviewerProps> = ({
             <button className="btn-primary" onClick={onBack}>
               {t.backToDecks}
             </button>
+            {onSaveBackup && (
+              <button className="btn-secondary" onClick={onSaveBackup}>
+                <Save size={17} /> {t.saveBackupNow}
+              </button>
+            )}
           </div>
         ) : (
           <CardFrame

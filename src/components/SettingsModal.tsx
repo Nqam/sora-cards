@@ -2,12 +2,19 @@ import React, { useRef } from 'react';
 import { AppSettings } from '../types';
 import { translations } from '../i18n';
 import { storage } from '../db/storage';
+import {
+  chooseSaveLocationAndSave,
+  pickOpenBackupFile,
+  supportsFileSystemAccess,
+} from '../core/backupManager';
 
 interface SettingsModalProps {
   settings: AppSettings;
   onUpdate: (s: AppSettings) => void;
   onClose: () => void;
   onDataChanged: () => Promise<void>;
+  onLinkedFileChanged: (name: string | null) => void;
+  onShowToast: (msg: string) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -15,28 +22,61 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdate,
   onClose,
   onDataChanged,
+  onLinkedFileChanged,
+  onShowToast,
 }) => {
   const t = translations[settings.language];
   const backupInputRef = useRef<HTMLInputElement>(null);
 
-  const handleExport = async () => {
-    const json = await storage.exportBackupJson();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `soracards-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleSaveJson = async () => {
+    try {
+      const res = await chooseSaveLocationAndSave(false);
+      if (res) {
+        if (res.linkedForAutoSave) onLinkedFileChanged(res.fileName);
+        onShowToast(t.backupSavedToast(res.fileName));
+      }
+    } catch (err) {
+      alert(String(err));
+    }
   };
 
-  const handleRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSaveFullZip = async () => {
+    try {
+      const res = await chooseSaveLocationAndSave(true);
+      if (res) {
+        onShowToast(t.backupSavedToast(res.fileName));
+      }
+    } catch (err) {
+      alert(String(err));
+    }
+  };
+
+  const handleRestoreClick = async () => {
+    if (supportsFileSystemAccess()) {
+      try {
+        const res = await pickOpenBackupFile();
+        if (res) {
+          if (res.linkedForAutoSave) onLinkedFileChanged(res.fileName);
+          await onDataChanged();
+          onShowToast(t.backupLoaded(res.summary.decksCount, res.summary.cardsCount));
+          onClose();
+        }
+      } catch (err) {
+        alert(String(err));
+      }
+    } else {
+      backupInputRef.current?.click();
+    }
+  };
+
+  const handleRestoreFallback = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
-      const text = await file.text();
-      await storage.importBackupJson(text);
+      const summary = await storage.importBackupFile(file);
       await onDataChanged();
+      onShowToast(t.backupLoaded(summary.decksCount, summary.cardsCount));
       onClose();
     } catch (err) {
       alert(String(err));
@@ -95,7 +135,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <span>{t.showTimer}</span>
         </label>
 
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
           <input
             type="checkbox"
             checked={settings.showRemainingCounts}
@@ -106,22 +146,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <span>{t.showRemaining}</span>
         </label>
 
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+          <input
+            type="checkbox"
+            checked={settings.askBackupOnStart !== false}
+            onChange={(e) =>
+              onUpdate({ ...settings, askBackupOnStart: e.target.checked })
+            }
+          />
+          <span>{t.askBackupOnStart}</span>
+        </label>
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button className="btn-secondary" onClick={handleExport}>
-            {t.backupExport}
+          <button className="btn-secondary" onClick={handleSaveJson}>
+            {t.saveBackupNow} (.json)
           </button>
-          <button
-            className="btn-secondary"
-            onClick={() => backupInputRef.current?.click()}
-          >
+          <button className="btn-secondary" onClick={handleSaveFullZip}>
+            {t.saveFullBackup}
+          </button>
+          <button className="btn-secondary" onClick={handleRestoreClick}>
             {t.backupRestore}
           </button>
           <input
             ref={backupInputRef}
             type="file"
-            accept="application/json,.json"
             hidden
-            onChange={handleRestore}
+            onChange={handleRestoreFallback}
           />
           <button
             className="btn-secondary"
@@ -129,6 +179,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={async () => {
               if (window.confirm(t.confirmClearAll)) {
                 await storage.clearAllData();
+                onLinkedFileChanged(null);
                 await onDataChanged();
                 onClose();
               }

@@ -6,6 +6,7 @@ import {
   Menu,
   MoreVertical,
   Plus,
+  Save,
   Search,
   Sparkles,
   Smartphone,
@@ -32,6 +33,11 @@ interface DeckPickerProps {
   onBrowseDeck: (deckId: number) => void;
   onResetDeck: (deck: Deck) => void;
   onDeleteDeck: (deck: Deck) => void;
+  onSaveBackup: () => void;
+  unsavedFileChanges: number;
+  linkedFileName: string | null;
+  autoSaveStatus: string;
+  onReconnectFile: () => void;
 }
 
 export const DeckPicker: React.FC<DeckPickerProps> = ({
@@ -50,6 +56,11 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
   onBrowseDeck,
   onResetDeck,
   onDeleteDeck,
+  onSaveBackup,
+  unsavedFileChanges,
+  linkedFileName,
+  autoSaveStatus,
+  onReconnectFile,
 }) => {
   const t = translations[lang];
   const [searchOpen, setSearchOpen] = useState(false);
@@ -298,7 +309,30 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
         </button>
       </div>
 
-      <footer className="deck-footer">{t.studiedToday(todayStats.count, todayStats.mins)}</footer>
+      <footer className="deck-footer" style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'center' }}>
+        <div>{t.studiedToday(todayStats.count, todayStats.mins)}</div>
+        {autoSaveStatus === 'needs_permission' ? (
+          <button
+            className="btn-secondary"
+            style={{ padding: '6px 12px', minHeight: 32, fontSize: 12 }}
+            onClick={onReconnectFile}
+          >
+            <Save size={14} /> {t.reconnectFileAccess}
+          </button>
+        ) : linkedFileName && autoSaveStatus === 'saved' ? (
+          <div style={{ fontSize: 12, color: 'var(--count-review)' }}>
+            {t.autoSavedToFile(linkedFileName)}
+          </div>
+        ) : unsavedFileChanges > 0 ? (
+          <button
+            className="btn-secondary"
+            style={{ padding: '6px 12px', minHeight: 32, fontSize: 12 }}
+            onClick={onSaveBackup}
+          >
+            <Save size={14} /> {t.unsavedFileChanges(unsavedFileChanges)}
+          </button>
+        ) : null}
+      </footer>
     </>
   );
 };

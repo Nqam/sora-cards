@@ -97,6 +97,26 @@ export const translations = {
     matureYoung: 'Молодые (<21 дн)',
     matureMature: 'Зрелые (21+ дн)',
     matureSuspended: 'Исключённые',
+    startupTitle: 'SoraCards — Данные и бэкап',
+    startupDesc:
+      'Все колоды и прогресс сохраняются автоматически на телефоне. Вы также можете загрузить файл бэкапа или выбрать место сохранения.',
+    startupLocalSummary: (decks: number, cards: number) =>
+      `На устройстве: колод — ${decks}, карточек — ${cards}`,
+    startupEmptyLocal: 'На устройстве пока нет сохранённых колод',
+    chooseBackupFile: 'Выбрать файл бэкапа',
+    chooseSaveLocation: 'Выбрать место сохранения',
+    continueLocal: 'Продолжить с данными на телефоне',
+    startFresh: 'Начать и импортировать .apkg',
+    askBackupOnStart: 'Спрашивать файл бэкапа при каждом входе',
+    saveBackupNow: 'Сохранить бэкап в файл',
+    saveFullBackup: 'Полный бэкап с медиа (.soracards)',
+    autoSavedToFile: (name: string) => `Автосохранение в ${name} ✓`,
+    savedOnDevice: 'Сохранено на устройстве',
+    unsavedFileChanges: (n: number) => `Сохранить бэкап (${n} изм.)`,
+    reconnectFileAccess: 'Подтвердить доступ к файлу',
+    backupLoaded: (decks: number, cards: number) =>
+      `Бэкап загружен! Колод: ${decks}, карточек: ${cards}`,
+    backupSavedToast: (name: string) => `Бэкап сохранён: ${name}`,
   },
   en: {
     appName: 'SoraCards',
@@ -192,5 +212,25 @@ export const translations = {
     matureYoung: 'Young (<21d)',
     matureMature: 'Mature (21+d)',
     matureSuspended: 'Suspended',
+    startupTitle: 'SoraCards — Data & Backup',
+    startupDesc:
+      'Decks and review progress are saved automatically on your device. You can also load a backup file or choose where to save backups.',
+    startupLocalSummary: (decks: number, cards: number) =>
+      `On this device: ${decks} decks, ${cards} cards`,
+    startupEmptyLocal: 'No decks saved on this device yet',
+    chooseBackupFile: 'Choose Backup File',
+    chooseSaveLocation: 'Choose Save Location',
+    continueLocal: 'Continue with Device Data',
+    startFresh: 'Start & Import .apkg',
+    askBackupOnStart: 'Ask for backup file on startup',
+    saveBackupNow: 'Save Backup File',
+    saveFullBackup: 'Full Backup with Media (.soracards)',
+    autoSavedToFile: (name: string) => `Auto-saved to ${name} ✓`,
+    savedOnDevice: 'Saved on device',
+    unsavedFileChanges: (n: number) => `Save Backup (${n} changes)`,
+    reconnectFileAccess: 'Reconnect Backup File',
+    backupLoaded: (decks: number, cards: number) =>
+      `Backup loaded! Decks: ${decks}, Cards: ${cards}`,
+    backupSavedToast: (name: string) => `Backup saved: ${name}`,
   },
 } as const;

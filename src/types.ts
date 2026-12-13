@@ -101,6 +101,7 @@ export interface AppSettings {
   autoPlayAudio: boolean;
   showTimer: boolean;
   showRemainingCounts: boolean;
+  askBackupOnStart: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -109,6 +110,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoPlayAudio: true,
   showTimer: true,
   showRemainingCounts: true,
+  askBackupOnStart: true,
 };
 
 export interface DailyDeckCounts {

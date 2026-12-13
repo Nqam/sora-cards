@@ -14,7 +14,16 @@ import {
 import { storage } from './db/storage';
 import { importApkgFile } from './core/apkgImporter';
 import { loadDemoDeck } from './core/demoDeck';
+import {
+  AutoSaveStatus,
+  autoSaveToLinkedFile,
+  chooseSaveLocationAndSave,
+  pickOpenBackupFile,
+  requestLinkedFilePermission,
+  requestPersistentStorage,
+} from './core/backupManager';
 import { translations } from './i18n';
+import { StartupScreen } from './components/StartupScreen';
 import { DeckPicker } from './components/DeckPicker';
 import { Reviewer } from './components/Reviewer';
 import { NavDrawer, NavTab } from './components/NavDrawer';
@@ -36,6 +45,12 @@ export function App() {
     () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
   );
 
+  const [initialized, setInitialized] = useState(false);
+  const [showStartup, setShowStartup] = useState(false);
+  const [linkedFileName, setLinkedFileName] = useState<string | null>(null);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<AutoSaveStatus>('idle');
+  const [unsavedFileChanges, setUnsavedFileChanges] = useState(0);
+
   const [activeDeckId, setActiveDeckId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('decks');
   const [browserDeckId, setBrowserDeckId] = useState<number | null>(null);
@@ -51,6 +66,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const saveTimerRef = useRef<number | null>(null);
 
   const isDark =
     settings.theme === 'dark' || (settings.theme === 'system' && systemDark);
@@ -71,7 +87,7 @@ export function App() {
   }, [isDark]);
 
   const loadAll = useCallback(async () => {
-    const [d, nt, n, c, r, dc, s] = await Promise.all([
+    const [d, nt, n, c, r, dc, s, handle] = await Promise.all([
       storage.getDecks(),
       storage.getNoteTypes(),
       storage.getNotes(),
@@ -79,6 +95,7 @@ export function App() {
       storage.getRevlogs(),
       storage.getDailyCounts(),
       storage.getSettings(),
+      storage.getSavedFileHandle(),
     ]);
     setDecks(d);
     setNoteTypes(nt);
@@ -87,15 +104,79 @@ export function App() {
     setRevlogs(r);
     setDailyCounts(dc);
     setSettings(s);
+    if (handle?.name) setLinkedFileName(handle.name);
+    return s;
   }, []);
 
   useEffect(() => {
-    loadAll();
+    requestPersistentStorage();
+    loadAll().then((s) => {
+      const alreadyEntered = sessionStorage.getItem('soracards_session_started') === '1';
+      if (!alreadyEntered && s.askBackupOnStart !== false) {
+        setShowStartup(true);
+      }
+      setInitialized(true);
+    });
   }, [loadAll]);
 
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 3600);
+  };
+
+  const scheduleAutoSave = useCallback(() => {
+    setUnsavedFileChanges((c) => c + 1);
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(async () => {
+      const status = await autoSaveToLinkedFile();
+      setAutoSaveStatus(status);
+      if (status === 'saved') {
+        setUnsavedFileChanges(0);
+      }
+    }, 800);
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden' && linkedFileName) {
+        autoSaveToLinkedFile().then((status) => {
+          setAutoSaveStatus(status);
+          if (status === 'saved') setUnsavedFileChanges(0);
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [linkedFileName]);
+
+  const enterApp = () => {
+    sessionStorage.setItem('soracards_session_started', '1');
+    setShowStartup(false);
+  };
+
+  const handleSaveBackupNow = async () => {
+    try {
+      const res = await chooseSaveLocationAndSave(false);
+      if (res) {
+        if (res.linkedForAutoSave) {
+          setLinkedFileName(res.fileName);
+          setAutoSaveStatus('saved');
+        }
+        setUnsavedFileChanges(0);
+        showToast(t.backupSavedToast(res.fileName));
+      }
+    } catch (err) {
+      alert(String(err));
+    }
+  };
+
+  const handleReconnectFile = async () => {
+    const ok = await requestLinkedFilePermission();
+    if (ok) {
+      setAutoSaveStatus('saved');
+      setUnsavedFileChanges(0);
+      if (linkedFileName) showToast(t.autoSavedToFile(linkedFileName));
+    }
   };
 
   const handleImportChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -108,6 +189,7 @@ export function App() {
         setImportState({ active: true, stage, percent });
       });
       await loadAll();
+      scheduleAutoSave();
       showToast(
         t.importSuccess(summary.decksAdded, summary.cardsAdded, summary.mediaAdded)
       );
@@ -122,6 +204,7 @@ export function App() {
   const handleLoadDemo = async () => {
     await loadDemoDeck();
     await loadAll();
+    scheduleAutoSave();
   };
 
   const handleCreateDeck = async (name: string) => {
@@ -133,6 +216,7 @@ export function App() {
     };
     await storage.putDeck(deck);
     await loadAll();
+    scheduleAutoSave();
   };
 
   const handleAddCard = async (deckId: number, front: string, back: string) => {
@@ -174,6 +258,7 @@ export function App() {
     await storage.putNote(note);
     await storage.putCard(card);
     await loadAll();
+    scheduleAutoSave();
     showToast(t.cardAdded);
   };
 
@@ -190,6 +275,7 @@ export function App() {
       storage.putRevlog(log),
       storage.saveDailyCounts(newCounts),
     ]);
+    scheduleAutoSave();
   };
 
   const handleUndoReview = async (
@@ -205,11 +291,13 @@ export function App() {
       storage.deleteRevlog(logId),
       storage.saveDailyCounts(prevCounts),
     ]);
+    scheduleAutoSave();
   };
 
   const handleUpdateCard = async (updated: Card) => {
     setCards((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     await storage.putCard(updated);
+    scheduleAutoSave();
   };
 
   const handleSaveDeckOptions = async (deckId: number, options: DeckOptions) => {
@@ -218,12 +306,15 @@ export function App() {
     const updated = { ...deck, options };
     await storage.putDeck(updated);
     setDecks((prev) => prev.map((d) => (d.id === deckId ? updated : d)));
+    scheduleAutoSave();
   };
 
   const handleUpdateSettings = async (next: AppSettings) => {
     setSettings(next);
     await storage.saveSettings(next);
   };
+
+  if (!initialized) return null;
 
   return (
     <div className="app-shell">
@@ -235,7 +326,46 @@ export function App() {
         onChange={handleImportChange}
       />
 
-      {activeDeckId !== null ? (
+      {showStartup ? (
+        <StartupScreen
+          lang={settings.language}
+          decksCount={decks.length}
+          cardsCount={cards.length}
+          linkedFileName={linkedFileName}
+          askOnStart={settings.askBackupOnStart !== false}
+          onToggleAskOnStart={(val) =>
+            handleUpdateSettings({ ...settings, askBackupOnStart: val })
+          }
+          onPickBackupFile={async () => {
+            try {
+              const res = await pickOpenBackupFile();
+              if (res) {
+                if (res.linkedForAutoSave) {
+                  setLinkedFileName(res.fileName);
+                  setAutoSaveStatus('saved');
+                }
+                await loadAll();
+                showToast(t.backupLoaded(res.summary.decksCount, res.summary.cardsCount));
+                enterApp();
+              }
+            } catch (err) {
+              alert(String(err));
+            }
+          }}
+          onFallbackBackupFile={async (file) => {
+            try {
+              const summary = await storage.importBackupFile(file);
+              await loadAll();
+              showToast(t.backupLoaded(summary.decksCount, summary.cardsCount));
+              enterApp();
+            } catch (err) {
+              alert(String(err));
+            }
+          }}
+          onChooseSaveLocation={handleSaveBackupNow}
+          onContinue={enterApp}
+        />
+      ) : activeDeckId !== null ? (
         <Reviewer
           deckId={activeDeckId}
           decks={decks}
@@ -250,6 +380,7 @@ export function App() {
           onUndoReview={handleUndoReview}
           onUpdateCard={handleUpdateCard}
           onOpenDeckOptions={(d) => setOptionsDeck(d)}
+          onSaveBackup={handleSaveBackupNow}
         />
       ) : activeTab === 'browser' ? (
         <CardBrowser
@@ -297,11 +428,18 @@ export function App() {
           onResetDeck={async (d) => {
             await storage.resetDeckProgress(d.id);
             await loadAll();
+            scheduleAutoSave();
           }}
           onDeleteDeck={async (d) => {
             await storage.deleteDeckCascade(d.id);
             await loadAll();
+            scheduleAutoSave();
           }}
+          onSaveBackup={handleSaveBackupNow}
+          unsavedFileChanges={unsavedFileChanges}
+          linkedFileName={linkedFileName}
+          autoSaveStatus={autoSaveStatus}
+          onReconnectFile={handleReconnectFile}
         />
       )}
 
@@ -348,7 +486,12 @@ export function App() {
           settings={settings}
           onUpdate={handleUpdateSettings}
           onClose={() => setSettingsOpen(false)}
-          onDataChanged={loadAll}
+          onDataChanged={async () => { await loadAll(); }}
+          onLinkedFileChanged={(name) => {
+            setLinkedFileName(name);
+            if (!name) setAutoSaveStatus('idle');
+          }}
+          onShowToast={showToast}
         />
       )}
 
