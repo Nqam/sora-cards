@@ -22,6 +22,7 @@ import {
   loadFromLinkedFileAuto,
   loadFromLinkedFileWithGesture,
   pickOpenBackupFile,
+  refreshBackupCache,
   requestLinkedFilePermission,
   requestPersistentStorage,
   syncToLinkedFileNow,
@@ -111,6 +112,7 @@ export function App() {
     setDailyCounts(dc);
     setSettings(s);
     if (handle?.name) setLinkedFileName(handle.name);
+    refreshBackupCache().catch(() => {});
     return s;
   }, []);
 
@@ -419,10 +421,11 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {/* NO restrictive accept attribute so iOS Safari file picker allows .apkg */}
+      {/* application/octet-stream + .apkg opens iOS Files directly without Photo Library / Camera */}
       <input
         ref={fileInputRef}
         type="file"
+        accept="application/octet-stream,application/zip,.apkg,.colpkg"
         hidden
         onChange={handleImportChange}
       />

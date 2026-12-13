@@ -10,6 +10,8 @@ export type AutoSaveStatus =
 export const BACKUP_JSON_NAME = 'soracards-backup.json';
 export const BACKUP_FULL_NAME = 'soracards-backup.soracards';
 
+let cachedBackupJson: string | null = null;
+
 export function supportsFileSystemAccess(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -29,6 +31,26 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
+async function writeOpfsDump(json: string): Promise<void> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return;
+    const root = await navigator.storage.getDirectory();
+    const fh = await root.getFileHandle(BACKUP_JSON_NAME, { create: true });
+    const writable = await fh.createWritable();
+    await writable.write(json);
+    await writable.close();
+  } catch {
+    // OPFS may be unavailable in private browsing or older browsers
+  }
+}
+
+export async function refreshBackupCache(): Promise<string> {
+  const json = await storage.exportBackupJson();
+  cachedBackupJson = json;
+  await writeOpfsDump(json);
+  return json;
+}
+
 export async function loadFromLinkedFileAuto(): Promise<{
   status: 'no_handle' | 'loaded' | 'needs_permission';
   fileName?: string;
@@ -46,6 +68,7 @@ export async function loadFromLinkedFileAuto(): Promise<{
       return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
     }
     const summary = await storage.importBackupFile(file);
+    await refreshBackupCache();
     return { status: 'loaded', fileName: file.name, summary };
   } catch {
     return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
@@ -62,6 +85,7 @@ export async function loadFromLinkedFileWithGesture(): Promise<{
   if (perm !== 'granted') return null;
   const file: File = await handle.getFile();
   const summary = await storage.importBackupFile(file);
+  await refreshBackupCache();
   return { fileName: file.name, summary };
 }
 
@@ -87,6 +111,7 @@ export async function pickOpenBackupFile(): Promise<{
     if (!handle) return null;
     const file: File = await handle.getFile();
     const summary = await storage.importBackupFile(file);
+    await refreshBackupCache();
     let linkedForAutoSave = false;
     if (file.name.toLowerCase().endsWith('.json')) {
       try {
@@ -132,7 +157,7 @@ export async function chooseSaveLocationAndSave(
         const blob = await storage.exportBackupZipBlob();
         await writable.write(blob);
       } else {
-        const json = await storage.exportBackupJson();
+        const json = await refreshBackupCache();
         await writable.write(json);
       }
       await writable.close();
@@ -149,21 +174,27 @@ export async function chooseSaveLocationAndSave(
     }
   }
 
-  // iOS Safari / Mobile fallback: Web Share API (Save to Files) -> <a download>
-  const blob = includeMedia
-    ? await storage.exportBackupZipBlob()
-    : new Blob([await storage.exportBackupJson()], { type: 'application/json' });
-  const file = new File([blob], suggestedName, {
-    type: includeMedia ? 'application/zip' : 'application/json',
-  });
+  // iOS Safari / Mobile: use cached JSON synchronously so navigator.share keeps user gesture
+  // and pass ONLY `files` (no `title`/`text`) so iOS never creates a 2nd file.
+  let file: File;
+  let blob: Blob;
+  if (includeMedia) {
+    blob = await storage.exportBackupZipBlob();
+    file = new File([blob], suggestedName, { type: 'application/zip' });
+  } else {
+    const json = cachedBackupJson ?? (await refreshBackupCache());
+    blob = new Blob([json], { type: 'application/json' });
+    file = new File([json], suggestedName, { type: 'application/json' });
+  }
 
-  try {
-    if (navigator.share && navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'SoraCards Backup' });
+  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
       return { fileName: suggestedName, linkedForAutoSave: false };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return null;
+      throw err;
     }
-  } catch (err: any) {
-    if (err?.name === 'AbortError') return null;
   }
 
   const url = URL.createObjectURL(blob);
@@ -180,7 +211,10 @@ export async function syncToLinkedFileNow(
 ): Promise<{ status: AutoSaveStatus; fileName?: string }> {
   const handle = await storage.getSavedFileHandle();
   if (!handle) {
-    if (!allowPrompt) return { status: 'local_only' };
+    if (!allowPrompt) {
+      await refreshBackupCache();
+      return { status: 'local_only' };
+    }
     const chosen = await chooseSaveLocationAndSave(false);
     if (!chosen) return { status: 'local_only' };
     return {
@@ -195,9 +229,10 @@ export async function syncToLinkedFileNow(
       perm = await handle.requestPermission({ mode: 'readwrite' });
     }
     if (perm !== 'granted') {
+      await refreshBackupCache();
       return { status: 'needs_permission', fileName: handle.name || BACKUP_JSON_NAME };
     }
-    const json = await storage.exportBackupJson();
+    const json = await refreshBackupCache();
     const writable = await handle.createWritable();
     await writable.write(json);
     await writable.close();

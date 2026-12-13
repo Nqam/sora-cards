@@ -45,10 +45,11 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
         gap: 18,
       }}
     >
-      {/* Unrestricted file input for iOS Safari */}
+      {/* Open iOS Files directly without Photo Library / Camera */}
       <input
         ref={fileRef}
         type="file"
+        accept="application/json,application/octet-stream,application/zip,.json,.soracards,.zip"
         hidden
         onChange={(e) => {
           const f = e.target.files?.[0];

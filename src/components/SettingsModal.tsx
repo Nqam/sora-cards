@@ -170,6 +170,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <input
             ref={backupInputRef}
             type="file"
+            accept="application/json,application/octet-stream,application/zip,.json,.soracards,.zip"
             hidden
             onChange={handleRestoreFallback}
           />
