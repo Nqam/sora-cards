@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Deck, DeckOptions } from '../types';
+import { Deck, DeckOptions, SchedulerType } from '../types';
 import { Lang, translations } from '../i18n';
 
 interface DeckOptionsModalProps {
@@ -16,6 +16,12 @@ export const DeckOptionsModal: React.FC<DeckOptionsModalProps> = ({
   onSave,
 }) => {
   const t = translations[lang];
+  const [scheduler, setScheduler] = useState<SchedulerType>(
+    deck.options.scheduler ?? 'fsrs'
+  );
+  const [fsrsRetentionPct, setFsrsRetentionPct] = useState(
+    String(Math.round((deck.options.fsrsRetention ?? 0.9) * 100))
+  );
   const [newPerDay, setNewPerDay] = useState(String(deck.options.newPerDay));
   const [reviewsPerDay, setReviewsPerDay] = useState(String(deck.options.reviewsPerDay));
   const [learningSteps, setLearningSteps] = useState(deck.options.learningSteps.join(', '));
@@ -36,8 +42,11 @@ export const DeckOptionsModal: React.FC<DeckOptionsModalProps> = ({
   };
 
   const handleSave = async () => {
+    const retentionNum = Math.min(97, Math.max(70, Number(fsrsRetentionPct) || 90)) / 100;
     await onSave(deck.id, {
       ...deck.options,
+      scheduler,
+      fsrsRetention: retentionNum,
       newPerDay: Math.max(0, Number(newPerDay) || 20),
       reviewsPerDay: Math.max(0, Number(reviewsPerDay) || 200),
       learningSteps: parseSteps(learningSteps, [1, 10]),
@@ -54,6 +63,32 @@ export const DeckOptionsModal: React.FC<DeckOptionsModalProps> = ({
         <h3 className="modal-title">
           {t.deckOptions}: {deck.name.split('::').pop()}
         </h3>
+
+        <div className="field-group">
+          <label className="field-label">{t.schedulerLabel}</label>
+          <select
+            className="select"
+            value={scheduler}
+            onChange={(e) => setScheduler(e.target.value as SchedulerType)}
+          >
+            <option value="fsrs">{t.schedulerFsrs}</option>
+            <option value="sm2">{t.schedulerSm2}</option>
+          </select>
+        </div>
+
+        {scheduler === 'fsrs' && (
+          <div className="field-group">
+            <label className="field-label">{t.fsrsRetentionLabel}</label>
+            <input
+              type="number"
+              min={70}
+              max={97}
+              className="input"
+              value={fsrsRetentionPct}
+              onChange={(e) => setFsrsRetentionPct(e.target.value)}
+            />
+          </div>
+        )}
 
         <div className="field-group">
           <label className="field-label">{t.newPerDay}</label>
@@ -89,24 +124,29 @@ export const DeckOptionsModal: React.FC<DeckOptionsModalProps> = ({
             onChange={(e) => setRelearningSteps(e.target.value)}
           />
         </div>
-        <div className="field-group">
-          <label className="field-label">{t.graduatingIvl}</label>
-          <input
-            type="number"
-            className="input"
-            value={graduatingIvl}
-            onChange={(e) => setGraduatingIvl(e.target.value)}
-          />
-        </div>
-        <div className="field-group">
-          <label className="field-label">{t.easyIvl}</label>
-          <input
-            type="number"
-            className="input"
-            value={easyIvl}
-            onChange={(e) => setEasyIvl(e.target.value)}
-          />
-        </div>
+
+        {scheduler === 'sm2' && (
+          <>
+            <div className="field-group">
+              <label className="field-label">{t.graduatingIvl}</label>
+              <input
+                type="number"
+                className="input"
+                value={graduatingIvl}
+                onChange={(e) => setGraduatingIvl(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label">{t.easyIvl}</label>
+              <input
+                type="number"
+                className="input"
+                value={easyIvl}
+                onChange={(e) => setEasyIvl(e.target.value)}
+              />
+            </div>
+          </>
+        )}
 
         <div className="modal-actions">
           <button className="btn-secondary" onClick={onClose}>

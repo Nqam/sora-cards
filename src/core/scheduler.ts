@@ -1,5 +1,17 @@
 import {
+  Card as FsrsCard,
+  createEmptyCard,
+  fsrs,
+  generatorParameters,
+  Grade,
+  Rating as FsrsRating,
+  State as FsrsState,
+  Steps,
+} from 'ts-fsrs';
+import {
   Card,
+  CardQueue,
+  CardState,
   DailyDeckCounts,
   Deck,
   DeckOptions,
@@ -51,6 +63,142 @@ export interface RatingPreview {
 }
 
 export function previewRatings(
+  rawCard: Card,
+  options: DeckOptions = DEFAULT_DECK_OPTIONS,
+  nowMs = Date.now(),
+  lang: 'ru' | 'en' = 'ru'
+): Record<Rating, RatingPreview> {
+  if ((options.scheduler ?? 'fsrs') === 'fsrs') {
+    return previewRatingsFsrs(rawCard, options, nowMs, lang);
+  }
+  return previewRatingsSm2(rawCard, options, nowMs, lang);
+}
+
+function toFsrsSteps(stepsMin: number[], fallback: Steps): Steps {
+  const valid = stepsMin.filter((m) => Number.isFinite(m) && m > 0);
+  if (valid.length === 0) return fallback;
+  return valid.map((m) => `${Math.round(m)}m` as `${number}m`);
+}
+
+function toFsrsCard(card: Card, nowMs: number): FsrsCard {
+  const nowDate = new Date(nowMs);
+  if (card.state === 0 && !card.fsrs) {
+    return createEmptyCard(nowDate);
+  }
+  if (card.fsrs) {
+    const safeLastReviewMs =
+      card.fsrs.lastReviewMs !== undefined
+        ? Math.min(card.fsrs.lastReviewMs, nowMs)
+        : undefined;
+    const dueMs =
+      card.queue === 1
+        ? card.due
+        : safeLastReviewMs !== undefined
+        ? safeLastReviewMs + Math.max(1, card.ivl) * DAY_MS
+        : nowMs;
+    return {
+      due: new Date(dueMs),
+      stability: Math.max(0.1, card.fsrs.stability),
+      difficulty: Math.min(10, Math.max(1, card.fsrs.difficulty)),
+      scheduled_days: Math.max(0, card.fsrs.scheduledDays),
+      learning_steps: Math.max(0, card.fsrs.learningSteps),
+      reps: card.reps,
+      lapses: card.lapses,
+      state: card.state as unknown as FsrsState,
+      last_review: safeLastReviewMs !== undefined ? new Date(safeLastReviewMs) : undefined,
+    };
+  }
+
+  // Seamless migration from SM-2 card without prior FSRS metadata
+  const estStability = Math.max(0.1, card.ivl || 1);
+  const estDifficulty = Math.min(
+    10,
+    Math.max(1, 10 - (((card.factor || 2500) - 1300) / 1200) * 5)
+  );
+  const lastReviewMs = nowMs - Math.max(1, card.ivl || 1) * DAY_MS;
+  return {
+    due: card.queue === 1 ? new Date(card.due) : nowDate,
+    stability: estStability,
+    difficulty: estDifficulty,
+    scheduled_days: Math.max(0, card.ivl),
+    learning_steps: Math.max(0, card.stepIndex),
+    reps: card.reps,
+    lapses: card.lapses,
+    state: card.state as unknown as FsrsState,
+    last_review: new Date(lastReviewMs),
+  };
+}
+
+export function previewRatingsFsrs(
+  rawCard: Card,
+  options: DeckOptions = DEFAULT_DECK_OPTIONS,
+  nowMs = Date.now(),
+  lang: 'ru' | 'en' = 'ru'
+): Record<Rating, RatingPreview> {
+  const todayDay = getAnkiDayNumber(nowMs);
+  const card = normalizeBuriedCard(rawCard, todayDay);
+
+  const params = generatorParameters({
+    request_retention: Math.min(0.97, Math.max(0.7, options.fsrsRetention ?? 0.9)),
+    maximum_interval: Math.max(1, options.fsrsMaxInterval ?? 36500),
+    enable_fuzz: false,
+    enable_short_term: true,
+    learning_steps: toFsrsSteps(options.learningSteps, ['1m', '10m']),
+    relearning_steps: toFsrsSteps(options.relearningSteps, ['10m']),
+  });
+
+  const engine = fsrs(params);
+  const fsrsInput = toFsrsCard(card, nowMs);
+  const res = engine.repeat(fsrsInput, new Date(nowMs));
+
+  const mapRating = (rating: Rating): RatingPreview => {
+    const item = res[rating as unknown as Grade];
+    const fCard = item.card;
+    const nextState = Number(fCard.state) as CardState;
+    const isShortTerm = nextState === 1 || nextState === 3;
+    const diffMs = Math.max(0, fCard.due.getTime() - nowMs);
+    const diffDays = Math.max(1, Math.round(fCard.scheduled_days || diffMs / DAY_MS));
+
+    const nextQueue: CardQueue = isShortTerm ? 1 : 2;
+    const nextDue = isShortTerm ? fCard.due.getTime() : todayDay + diffDays;
+    const nextIvl = isShortTerm ? Math.max(0, card.ivl) : diffDays;
+
+    const nextCard: Card = {
+      ...card,
+      state: nextState,
+      queue: nextQueue,
+      due: nextDue,
+      ivl: nextIvl,
+      stepIndex: fCard.learning_steps,
+      reps: fCard.reps,
+      lapses: fCard.lapses,
+      fsrs: {
+        stability: fCard.stability,
+        difficulty: fCard.difficulty,
+        scheduledDays: fCard.scheduled_days,
+        learningSteps: fCard.learning_steps,
+        lastReviewMs: fCard.last_review ? fCard.last_review.getTime() : nowMs,
+      },
+    };
+
+    const label = isShortTerm
+      ? formatInterval(Math.max(1, Math.round(diffMs / 60_000)), 'min', lang)
+      : formatInterval(diffDays, 'day', lang);
+
+    return { rating, nextCard, label };
+  };
+
+  // Ensure ts-fsrs Rating enum matches 1..4
+  void FsrsRating.Again;
+  return {
+    1: mapRating(1),
+    2: mapRating(2),
+    3: mapRating(3),
+    4: mapRating(4),
+  };
+}
+
+export function previewRatingsSm2(
   rawCard: Card,
   options: DeckOptions = DEFAULT_DECK_OPTIONS,
   nowMs = Date.now(),

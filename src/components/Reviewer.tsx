@@ -661,10 +661,25 @@ export const Reviewer: React.FC<ReviewerProps> = ({
             <h3 className="modal-title">{t.cardInfo}</h3>
             <div style={{ fontSize: 14, lineHeight: 1.7 }}>
               <div>ID: {card.id}</div>
+              <div>
+                {t.schedulerLabel}:{' '}
+                {(cardDeck?.options.scheduler ?? deck?.options.scheduler ?? 'fsrs').toUpperCase()}
+              </div>
               <div>Reps: {card.reps}</div>
               <div>Lapses: {card.lapses}</div>
               <div>Interval: {card.ivl} d</div>
-              <div>Ease: {Math.round(card.factor / 10)}%</div>
+              {card.fsrs ? (
+                <>
+                  <div>
+                    {t.fsrsStability}: {card.fsrs.stability.toFixed(1)} d
+                  </div>
+                  <div>
+                    {t.fsrsDifficulty}: {card.fsrs.difficulty.toFixed(1)} / 10
+                  </div>
+                </>
+              ) : (
+                <div>Ease: {Math.round(card.factor / 10)}%</div>
+              )}
             </div>
             <div className="modal-actions">
               <button className="btn-primary" onClick={() => setCardInfoOpen(false)}>

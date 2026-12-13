@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sora-cards-v5';
+const CACHE_NAME = 'sora-cards-v6';
 const APP_SHELL = [
   './',
   './index.html',

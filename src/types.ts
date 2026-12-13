@@ -1,6 +1,15 @@
 export type CardState = 0 | 1 | 2 | 3; // 0=new, 1=learning, 2=review, 3=relearning
 export type CardQueue = -2 | -1 | 0 | 1 | 2; // -2=buried, -1=suspended, 0=new, 1=learning, 2=review
 export type Rating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
+export type SchedulerType = 'fsrs' | 'sm2';
+
+export interface FsrsCardData {
+  stability: number;
+  difficulty: number;
+  scheduledDays: number;
+  learningSteps: number;
+  lastReviewMs?: number;
+}
 
 export interface DeckOptions {
   newPerDay: number;
@@ -16,6 +25,9 @@ export interface DeckOptions {
   lapseNewInterval: number; // 0.0
   minLapseInterval: number; // 1 day
   learnAheadMinutes: number; // 20
+  scheduler?: SchedulerType;
+  fsrsRetention?: number; // 0.70 .. 0.97
+  fsrsMaxInterval?: number; // days
 }
 
 export const DEFAULT_DECK_OPTIONS: DeckOptions = {
@@ -32,6 +44,9 @@ export const DEFAULT_DECK_OPTIONS: DeckOptions = {
   lapseNewInterval: 0,
   minLapseInterval: 1,
   learnAheadMinutes: 20,
+  scheduler: 'fsrs',
+  fsrsRetention: 0.9,
+  fsrsMaxInterval: 36500,
 };
 
 export interface Deck {
@@ -79,6 +94,7 @@ export interface Card {
   stepIndex: number;
   buriedUntilDay?: number;
   marked?: boolean;
+  fsrs?: FsrsCardData;
 }
 
 export interface ReviewLog {
