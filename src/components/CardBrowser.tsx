@@ -1,0 +1,214 @@
+import React, { useMemo, useState } from 'react';
+import { Menu, Search, Star, X } from 'lucide-react';
+import { Card, Deck, Note, NoteType } from '../types';
+import { getAnkiDayNumber, getSubdeckIds } from '../core/scheduler';
+import { renderCardContent } from '../core/templateRenderer';
+import { Lang, translations } from '../i18n';
+import { CardFrame } from './CardFrame';
+
+interface CardBrowserProps {
+  decks: Deck[];
+  notes: Note[];
+  noteTypes: NoteType[];
+  cards: Card[];
+  initialDeckId: number | null;
+  isDark: boolean;
+  lang: Lang;
+  onOpenDrawer: () => void;
+  onUpdateCard: (card: Card) => Promise<void>;
+}
+
+type FilterMode = 'all' | 'due' | 'new' | 'suspended' | 'marked';
+
+export const CardBrowser: React.FC<CardBrowserProps> = ({
+  decks,
+  notes,
+  noteTypes,
+  cards,
+  initialDeckId,
+  isDark,
+  lang,
+  onOpenDrawer,
+  onUpdateCard,
+}) => {
+  const t = translations[lang];
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<FilterMode>('all');
+  const [deckFilter, setDeckFilter] = useState<number | 'all'>(initialDeckId ?? 'all');
+  const [previewCard, setPreviewCard] = useState<Card | null>(null);
+
+  const noteMap = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes]);
+  const ntMap = useMemo(() => new Map(noteTypes.map((nt) => [nt.id, nt])), [noteTypes]);
+  const deckMap = useMemo(() => new Map(decks.map((d) => [d.id, d])), [decks]);
+
+  const filteredCards = useMemo(() => {
+    const today = getAnkiDayNumber();
+    const q = query.trim().toLowerCase();
+    const subIds =
+      deckFilter === 'all' ? null : getSubdeckIds(deckFilter, decks);
+
+    return cards
+      .filter((c) => {
+        if (subIds && !subIds.has(c.deckId)) return false;
+        if (filter === 'new' && c.queue !== 0) return false;
+        if (filter === 'suspended' && c.queue !== -1) return false;
+        if (filter === 'marked' && !c.marked) return false;
+        if (filter === 'due') {
+          const isDue =
+            c.queue === 1 || (c.queue === 2 && c.due <= today);
+          if (!isDue) return false;
+        }
+        if (q) {
+          const note = noteMap.get(c.noteId);
+          const text = (note?.fields.join(' ') ?? '').replace(/<[^>]*>/g, '').toLowerCase();
+          if (!text.includes(q)) return false;
+        }
+        return true;
+      })
+      .slice(0, 200);
+  }, [cards, decks, deckFilter, filter, query, noteMap]);
+
+  const strip = (s: string) =>
+    s.replace(/\[sound:[^\]]+\]/g, '🔊').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const previewRendered = useMemo(() => {
+    if (!previewCard) return null;
+    const note = noteMap.get(previewCard.noteId);
+    const nt = note ? ntMap.get(note.modelId) : undefined;
+    const deck = deckMap.get(previewCard.deckId);
+    if (!note || !nt) return null;
+    return renderCardContent(previewCard, note, nt, deck?.name ?? '');
+  }, [previewCard, noteMap, ntMap, deckMap]);
+
+  return (
+    <>
+      <header className="appbar">
+        <button className="icon-btn" onClick={onOpenDrawer} aria-label="Menu">
+          <Menu size={22} />
+        </button>
+        <div className="appbar-title">{t.cardBrowser}</div>
+      </header>
+
+      <div style={{ padding: '8px 12px', background: 'var(--surface)', display: 'flex', gap: 8 }}>
+        <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <Search size={16} style={{ position: 'absolute', left: 10, opacity: 0.5 }} />
+          <input
+            className="input"
+            style={{ paddingLeft: 32 }}
+            placeholder={t.search}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <select
+          className="select"
+          style={{ width: 'auto', maxWidth: 140 }}
+          value={deckFilter}
+          onChange={(e) =>
+            setDeckFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+          }
+        >
+          <option value="all">{t.filterAll}</option>
+          {decks.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="chip-row">
+        {(['all', 'due', 'new', 'suspended', 'marked'] as FilterMode[]).map((m) => (
+          <button
+            key={m}
+            className={`chip ${filter === m ? 'active' : ''}`}
+            onClick={() => setFilter(m)}
+          >
+            {m === 'all'
+              ? t.filterAll
+              : m === 'due'
+              ? t.filterDue
+              : m === 'new'
+              ? t.filterNew
+              : m === 'suspended'
+              ? t.filterSuspended
+              : t.filterMarked}
+          </button>
+        ))}
+      </div>
+
+      <div className="deck-list-scroll" style={{ paddingBottom: 20 }}>
+        {filteredCards.length === 0 ? (
+          <div className="empty-state">
+            <div style={{ color: 'var(--text-secondary)' }}>{t.noCardsFound}</div>
+          </div>
+        ) : (
+          filteredCards.map((c) => {
+            const note = noteMap.get(c.noteId);
+            const f0 = strip(note?.fields[0] ?? '');
+            const f1 = strip(note?.fields[1] ?? '');
+            return (
+              <div
+                key={c.id}
+                className="deck-row"
+                style={{ opacity: c.queue === -1 ? 0.5 : 1 }}
+                onClick={() => setPreviewCard(c)}
+              >
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 500, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {f0 || '(empty)'}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {f1}
+                  </div>
+                </div>
+                {c.marked && <Star size={16} fill="#fbc02d" color="#fbc02d" />}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {previewCard && previewRendered && (
+        <div className="backdrop" onClick={() => setPreviewCard(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <span style={{ fontWeight: 600 }}>
+                {deckMap.get(previewCard.deckId)?.name ?? ''}
+              </span>
+              <button className="icon-btn" style={{ color: 'var(--text)' }} onClick={() => setPreviewCard(null)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div style={{ padding: 10, background: 'var(--bg)', borderRadius: 8, maxHeight: '50dvh', overflowY: 'auto' }}>
+              <CardFrame
+                html={previewRendered.backHtml}
+                css={previewRendered.css}
+                isDark={isDark}
+                onPlaySound={() => {}}
+              />
+            </div>
+            <div className="modal-actions">
+              <button
+                className="btn-secondary"
+                onClick={async () => {
+                  const updated: Card = {
+                    ...previewCard,
+                    queue: previewCard.queue === -1 ? (previewCard.state === 0 ? 0 : previewCard.state === 2 ? 2 : 1) : -1,
+                  };
+                  await onUpdateCard(updated);
+                  setPreviewCard(updated);
+                }}
+              >
+                {previewCard.queue === -1 ? 'Unsuspend' : t.suspendCard}
+              </button>
+              <button className="btn-primary" onClick={() => setPreviewCard(null)}>
+                {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

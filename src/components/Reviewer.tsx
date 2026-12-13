@@ -1,0 +1,468 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  MoreVertical,
+  Star,
+  Undo2,
+  Volume2,
+} from 'lucide-react';
+import {
+  AppSettings,
+  Card,
+  DailyDeckCounts,
+  Deck,
+  DEFAULT_DECK_OPTIONS,
+  Note,
+  NoteType,
+  Rating,
+  ReviewLog,
+} from '../types';
+import {
+  getAnkiDayNumber,
+  pickNextCard,
+  previewRatings,
+} from '../core/scheduler';
+import { renderCardContent, resolveMediaUrlsInHtml } from '../core/templateRenderer';
+import { storage } from '../db/storage';
+import { translations } from '../i18n';
+import { CardFrame } from './CardFrame';
+
+interface ReviewerProps {
+  deckId: number;
+  decks: Deck[];
+  notes: Note[];
+  noteTypes: NoteType[];
+  cards: Card[];
+  dailyCounts: Record<number, DailyDeckCounts>;
+  settings: AppSettings;
+  isDark: boolean;
+  onBack: () => void;
+  onCardReviewed: (updatedCard: Card, log: ReviewLog, newCounts: Record<number, DailyDeckCounts>) => Promise<void>;
+  onUndoReview: (prevCard: Card, logId: number, prevCounts: Record<number, DailyDeckCounts>) => Promise<void>;
+  onUpdateCard: (card: Card) => Promise<void>;
+  onOpenDeckOptions: (deck: Deck) => void;
+}
+
+interface UndoEntry {
+  prevCard: Card;
+  logId: number;
+  prevCounts: Record<number, DailyDeckCounts>;
+}
+
+export const Reviewer: React.FC<ReviewerProps> = ({
+  deckId,
+  decks,
+  notes,
+  noteTypes,
+  cards,
+  dailyCounts,
+  settings,
+  isDark,
+  onBack,
+  onCardReviewed,
+  onUndoReview,
+  onUpdateCard,
+  onOpenDeckOptions,
+}) => {
+  const t = translations[settings.language];
+  const deck = decks.find((d) => d.id === deckId);
+  const [showAnswer, setShowAnswer] = useState(false);
+  const [typedAnswer, setTypedAnswer] = useState('');
+  const [studiedInSession, setStudiedInSession] = useState(0);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [cardInfoOpen, setCardInfoOpen] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [resolvedFront, setResolvedFront] = useState('');
+  const [resolvedBack, setResolvedBack] = useState('');
+
+  const cardStartMsRef = useRef(Date.now());
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const blobUrlsRef = useRef<string[]>([]);
+
+  const { card, counts, nextLearnWaitMs } = useMemo(
+    () => pickNextCard(deckId, decks, cards, dailyCounts, Date.now(), 5, studiedInSession),
+    [deckId, decks, cards, dailyCounts, studiedInSession]
+  );
+
+  const note = useMemo(
+    () => (card ? notes.find((n) => n.id === card.noteId) : undefined),
+    [card, notes]
+  );
+  const noteType = useMemo(
+    () => (note ? noteTypes.find((nt) => nt.id === note.modelId) : undefined),
+    [note, noteTypes]
+  );
+  const cardDeck = useMemo(
+    () => (card ? decks.find((d) => d.id === card.deckId) ?? deck : deck),
+    [card, decks, deck]
+  );
+
+  const rendered = useMemo(() => {
+    if (!card || !note || !noteType || !cardDeck) return null;
+    return renderCardContent(card, note, noteType, cardDeck.name, typedAnswer);
+  }, [card, note, noteType, cardDeck, typedAnswer]);
+
+  const playSound = useCallback(async (filename: string) => {
+    try {
+      const blob = await storage.getMediaBlob(filename);
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play().catch(() => {});
+    } catch {
+      // ignore playback restrictions
+    }
+  }, []);
+
+  const playSoundQueue = useCallback(
+    async (sounds: string[]) => {
+      for (const s of sounds) {
+        await playSound(s);
+      }
+    },
+    [playSound]
+  );
+
+  // Resolve media URLs and reset timer when card changes
+  useEffect(() => {
+    blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    blobUrlsRef.current = [];
+    setShowAnswer(false);
+    setTypedAnswer('');
+    setElapsedSec(0);
+    cardStartMsRef.current = Date.now();
+
+    if (!rendered) {
+      setResolvedFront('');
+      setResolvedBack('');
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      const f = await resolveMediaUrlsInHtml(
+        rendered.frontHtml,
+        storage.getMediaBlob,
+        blobUrlsRef.current
+      );
+      const b = await resolveMediaUrlsInHtml(
+        rendered.backHtml,
+        storage.getMediaBlob,
+        blobUrlsRef.current
+      );
+      if (!cancelled) {
+        setResolvedFront(f);
+        setResolvedBack(b);
+      }
+    })();
+
+    if (settings.autoPlayAudio && rendered.frontSounds.length > 0) {
+      playSoundQueue(rendered.frontSounds);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card?.id]);
+
+  // Update back HTML if typedAnswer changes before flip
+  useEffect(() => {
+    if (!rendered || !showAnswer) return;
+    resolveMediaUrlsInHtml(
+      rendered.backHtml,
+      storage.getMediaBlob,
+      blobUrlsRef.current
+    ).then(setResolvedBack);
+  }, [rendered, showAnswer]);
+
+  // Card timer
+  useEffect(() => {
+    if (!card || !settings.showTimer) return;
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - cardStartMsRef.current) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [card?.id, settings.showTimer]);
+
+  const handleShowAnswer = useCallback(() => {
+    setShowAnswer(true);
+    if (settings.autoPlayAudio && rendered && rendered.backSounds.length > 0) {
+      playSoundQueue(rendered.backSounds);
+    }
+  }, [settings.autoPlayAudio, rendered, playSoundQueue]);
+
+  const ratings = useMemo(() => {
+    if (!card) return null;
+    const opts = cardDeck?.options ?? deck?.options ?? DEFAULT_DECK_OPTIONS;
+    return previewRatings(card, opts, Date.now(), settings.language);
+  }, [card, cardDeck, deck, settings.language]);
+
+  const handleRate = useCallback(
+    async (rating: Rating) => {
+      if (!card || !ratings) return;
+      const nowMs = Date.now();
+      const todayDay = getAnkiDayNumber(nowMs);
+      const timeMs = Math.min(60_000, Math.max(200, nowMs - cardStartMsRef.current));
+      const nextCard = ratings[rating].nextCard;
+
+      const log: ReviewLog = {
+        id: nowMs,
+        cardId: card.id,
+        deckId: card.deckId,
+        timestamp: nowMs,
+        dayNum: todayDay,
+        rating,
+        ivl: nextCard.ivl,
+        lastIvl: card.ivl,
+        factor: nextCard.factor,
+        timeMs,
+        state: card.state,
+      };
+
+      const prevCounts = { ...dailyCounts };
+      const cur = prevCounts[deckId] && prevCounts[deckId].dayNum === todayDay
+        ? { ...prevCounts[deckId] }
+        : { dayNum: todayDay, newStudied: 0, reviewStudied: 0 };
+
+      if (card.state === 0) cur.newStudied += 1;
+      else if (card.state === 2) cur.reviewStudied += 1;
+
+      const newCounts = { ...prevCounts, [deckId]: cur };
+      setUndoStack((s) => [...s.slice(-19), { prevCard: card, logId: log.id, prevCounts }]);
+      setStudiedInSession((c) => c + 1);
+      await onCardReviewed(nextCard, log, newCounts);
+    },
+    [card, ratings, dailyCounts, deckId, onCardReviewed]
+  );
+
+  const handleUndo = useCallback(async () => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    setUndoStack((s) => s.slice(0, -1));
+    await onUndoReview(last.prevCard, last.logId, last.prevCounts);
+  }, [undoStack, onUndoReview]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+      if (!card) return;
+      if (!showAnswer && (e.code === 'Space' || e.code === 'Enter')) {
+        e.preventDefault();
+        handleShowAnswer();
+      } else if (showAnswer) {
+        if (e.key === '1') handleRate(1);
+        else if (e.key === '2') handleRate(2);
+        else if (e.key === '3' || e.code === 'Space') {
+          e.preventDefault();
+          handleRate(3);
+        } else if (e.key === '4') handleRate(4);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [card, showAnswer, handleShowAnswer, handleRate, handleUndo]);
+
+  const formatSec = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const deckShortName = deck?.name.split('::').pop() ?? t.appName;
+
+  return (
+    <>
+      <header className="appbar">
+        <button className="icon-btn" onClick={onBack} aria-label="Back">
+          <ArrowLeft size={22} />
+        </button>
+        <div className="appbar-title">{deckShortName}</div>
+        {undoStack.length > 0 && (
+          <button className="icon-btn" onClick={handleUndo} aria-label={t.undo}>
+            <Undo2 size={20} />
+          </button>
+        )}
+        {rendered && (rendered.frontSounds.length > 0 || rendered.backSounds.length > 0) && (
+          <button
+            className="icon-btn"
+            onClick={() =>
+              playSoundQueue(
+                showAnswer && rendered.backSounds.length > 0
+                  ? rendered.backSounds
+                  : rendered.frontSounds
+              )
+            }
+            aria-label={t.replayAudio}
+          >
+            <Volume2 size={20} />
+          </button>
+        )}
+        {card && (
+          <button
+            className="icon-btn"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="More"
+          >
+            <MoreVertical size={20} />
+          </button>
+        )}
+      </header>
+
+      {settings.showRemainingCounts && (
+        <div className="reviewer-status">
+          <div className="status-counts">
+            <span className={`cnt-new ${card?.state === 0 ? 'status-active' : ''}`}>
+              {counts.newCount}
+            </span>
+            <span
+              className={`cnt-learn ${
+                card?.state === 1 || card?.state === 3 ? 'status-active' : ''
+              }`}
+            >
+              {counts.learnCount}
+            </span>
+            <span className={`cnt-review ${card?.state === 2 ? 'status-active' : ''}`}>
+              {counts.reviewCount}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {card?.marked && <Star size={16} fill="#fbc02d" color="#fbc02d" />}
+            {settings.showTimer && card && (
+              <span style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                {formatSec(elapsedSec)}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {menuOpen && card && (
+        <div
+          className="menu-popover"
+          style={{ right: 10, top: 56 }}
+          onClick={() => setMenuOpen(false)}
+        >
+          <button
+            className="menu-item"
+            onClick={() => onUpdateCard({ ...card, marked: !card.marked })}
+          >
+            {card.marked ? t.unmarkCard : t.markCard}
+          </button>
+          <button
+            className="menu-item"
+            onClick={() =>
+              onUpdateCard({
+                ...card,
+                queue: -2,
+                buriedUntilDay: getAnkiDayNumber() + 1,
+              })
+            }
+          >
+            {t.buryCard}
+          </button>
+          <button
+            className="menu-item"
+            onClick={() => onUpdateCard({ ...card, queue: -1 })}
+          >
+            {t.suspendCard}
+          </button>
+          <button className="menu-item" onClick={() => setCardInfoOpen(true)}>
+            {t.cardInfo}
+          </button>
+          {deck && (
+            <button className="menu-item" onClick={() => onOpenDeckOptions(deck)}>
+              {t.deckOptions}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="card-viewport" onClick={() => setMenuOpen(false)}>
+        {!card || !rendered ? (
+          <div className="empty-state" style={{ marginTop: 32 }}>
+            <CheckCircle2 size={56} color="var(--count-review)" />
+            <h2 style={{ margin: 0 }}>{t.congratsTitle}</h2>
+            <p style={{ margin: 0, color: 'var(--text-secondary)', maxWidth: 340 }}>
+              {t.congratsDesc}
+            </p>
+            {nextLearnWaitMs !== null && (
+              <p style={{ margin: 0, fontSize: 14, color: 'var(--primary)' }}>
+                {t.congratsWait(Math.max(1, Math.ceil(nextLearnWaitMs / 60_000)))}
+              </p>
+            )}
+            <button className="btn-primary" onClick={onBack}>
+              {t.backToDecks}
+            </button>
+          </div>
+        ) : (
+          <CardFrame
+            html={showAnswer ? resolvedBack : resolvedFront}
+            css={rendered.css}
+            isDark={isDark}
+            onPlaySound={playSound}
+            onTypeChange={setTypedAnswer}
+          />
+        )}
+      </div>
+
+      {card && ratings && (
+        <div className="answer-bar">
+          {!showAnswer ? (
+            <button className="show-answer-btn" onClick={handleShowAnswer}>
+              {t.showAnswer}
+            </button>
+          ) : (
+            <div className="rating-grid">
+              <button className="rating-btn rating-again" onClick={() => handleRate(1)}>
+                <span className="rating-ivl">{ratings[1].label}</span>
+                <span className="rating-label">{t.again}</span>
+              </button>
+              <button className="rating-btn rating-hard" onClick={() => handleRate(2)}>
+                <span className="rating-ivl">{ratings[2].label}</span>
+                <span className="rating-label">{t.hard}</span>
+              </button>
+              <button className="rating-btn rating-good" onClick={() => handleRate(3)}>
+                <span className="rating-ivl">{ratings[3].label}</span>
+                <span className="rating-label">{t.good}</span>
+              </button>
+              <button className="rating-btn rating-easy" onClick={() => handleRate(4)}>
+                <span className="rating-ivl">{ratings[4].label}</span>
+                <span className="rating-label">{t.easy}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {cardInfoOpen && card && (
+        <div className="backdrop" onClick={() => setCardInfoOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">{t.cardInfo}</h3>
+            <div style={{ fontSize: 14, lineHeight: 1.7 }}>
+              <div>ID: {card.id}</div>
+              <div>Reps: {card.reps}</div>
+              <div>Lapses: {card.lapses}</div>
+              <div>Interval: {card.ivl} d</div>
+              <div>Ease: {Math.round(card.factor / 10)}%</div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-primary" onClick={() => setCardInfoOpen(false)}>
+                {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
