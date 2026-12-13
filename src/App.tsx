@@ -27,6 +27,7 @@ import {
   requestPersistentStorage,
   syncToLinkedFileNow,
 } from './core/backupManager';
+import { checkForNewVersion, performAppUpdate } from './core/appUpdater';
 import { translations } from './i18n';
 import { StartupScreen } from './components/StartupScreen';
 import { DeckPicker } from './components/DeckPicker';
@@ -71,9 +72,12 @@ export function App() {
     percent: number;
   }>({ active: false, stage: '', percent: 0 });
   const [toast, setToast] = useState<string | null>(null);
+  const [availableVersion, setAvailableVersion] = useState<string | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const lastVersionCheckRef = useRef(0);
 
   const isDark =
     settings.theme === 'dark' || (settings.theme === 'system' && systemDark);
@@ -164,12 +168,23 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const runVersionCheck = () => {
+      const now = Date.now();
+      if (now - lastVersionCheckRef.current < 5 * 60_000) return;
+      lastVersionCheckRef.current = now;
+      checkForNewVersion().then((v) => {
+        if (v) setAvailableVersion(v);
+      });
+    };
+    runVersionCheck();
     const onVisibility = () => {
       if (document.visibilityState === 'hidden' && linkedFileName) {
         autoSaveToLinkedFile().then((status) => {
           setAutoSaveStatus(status);
           if (status === 'saved') setUnsavedFileChanges(0);
         });
+      } else if (document.visibilityState === 'visible') {
+        runVersionCheck();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -430,6 +445,53 @@ export function App() {
         onChange={handleImportChange}
       />
 
+      {availableVersion && !updateBannerDismissed && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 12px',
+            background: '#1565c0',
+            color: '#fff',
+            fontSize: 13,
+            fontWeight: 500,
+            zIndex: 40,
+          }}
+        >
+          <span style={{ flex: 1 }}>{t.newVersionAvailable(availableVersion)}</span>
+          <button
+            onClick={() => performAppUpdate()}
+            style={{
+              border: 'none',
+              borderRadius: 6,
+              padding: '5px 10px',
+              background: '#fff',
+              color: '#1565c0',
+              fontWeight: 600,
+              fontSize: 12,
+              cursor: 'pointer',
+            }}
+          >
+            {t.updateNow}
+          </button>
+          <button
+            onClick={() => setUpdateBannerDismissed(true)}
+            aria-label={t.close}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: '#fff',
+              fontSize: 16,
+              cursor: 'pointer',
+              padding: '0 4px',
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {showStartup ? (
         <StartupScreen
           lang={settings.language}
@@ -506,6 +568,7 @@ export function App() {
           onLessonComplete={handleLessonComplete}
           onFlushAutoSave={handleFlushAutoSave}
           onAddExtraCards={handleAddExtraCards}
+          onShowToast={showToast}
         />
       ) : activeTab === 'browser' ? (
         <CardBrowser

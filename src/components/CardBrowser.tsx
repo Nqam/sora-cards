@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Menu, Search, Star, X } from 'lucide-react';
+import { EyeOff, Menu, RotateCcw, Search, Star, X } from 'lucide-react';
 import { Card, Deck, Note, NoteType } from '../types';
 import { getAnkiDayNumber, getSubdeckIds } from '../core/scheduler';
 import { renderCardContent } from '../core/templateRenderer';
@@ -180,6 +180,28 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
                   </div>
                 </div>
                 {c.marked && <Star size={16} fill="#fbc02d" color="#fbc02d" />}
+                <button
+                  className="icon-btn"
+                  style={{ width: 34, height: 34, color: 'var(--text-secondary)' }}
+                  title={c.queue === -1 ? t.unsuspendCard : t.excludeCard}
+                  aria-label={c.queue === -1 ? t.unsuspendCard : t.excludeCard}
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    await onUpdateCard({
+                      ...c,
+                      queue:
+                        c.queue === -1
+                          ? c.state === 0
+                            ? 0
+                            : c.state === 2
+                            ? 2
+                            : 1
+                          : -1,
+                    });
+                  }}
+                >
+                  {c.queue === -1 ? <RotateCcw size={16} /> : <EyeOff size={16} />}
+                </button>
               </div>
             );
           })
@@ -217,7 +239,7 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
                   setPreviewCard(updated);
                 }}
               >
-                {previewCard.queue === -1 ? 'Unsuspend' : t.suspendCard}
+                {previewCard.queue === -1 ? t.unsuspendCard : t.suspendCard}
               </button>
               <button className="btn-primary" onClick={() => setPreviewCard(null)}>
                 {t.close}

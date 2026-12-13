@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sora-cards-v4';
+const CACHE_NAME = 'sora-cards-v5';
 const APP_SHELL = [
   './',
   './index.html',
@@ -28,6 +28,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/version.json')) return;
 
   // Network-first, cache-fallback for offline (only return index.html for navigation requests)
   event.respondWith(

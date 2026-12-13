@@ -133,6 +133,11 @@ export const translations = {
     extraPracticeBadge: 'Доп. повторение',
     updateApp: 'Обновить приложение',
     updatingApp: 'Обновление...',
+    excludeCard: 'Исключить карточку',
+    unsuspendCard: 'Вернуть в колоду',
+    cardExcludedToast: 'Карточка исключена (можно вернуть в Обзоре карточек)',
+    newVersionAvailable: (v: string) => `Доступна новая версия (v${v})`,
+    updateNow: 'Обновить',
   },
   en: {
     appName: 'SoraCards',
@@ -264,5 +269,10 @@ export const translations = {
     extraPracticeBadge: 'Extra Practice',
     updateApp: 'Update App',
     updatingApp: 'Updating...',
+    excludeCard: 'Suspend Card',
+    unsuspendCard: 'Unsuspend Card',
+    cardExcludedToast: 'Card suspended (restore in Card Browser)',
+    newVersionAvailable: (v: string) => `New version available (v${v})`,
+    updateNow: 'Update',
   },
 } as const;

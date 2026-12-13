@@ -8,6 +8,8 @@ import {
   pickOpenBackupFile,
   supportsFileSystemAccess,
 } from '../core/backupManager';
+import { performAppUpdate } from '../core/appUpdater';
+import { APP_VERSION } from '../version';
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -32,24 +34,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleUpdateApp = async () => {
     setUpdating(true);
-    try {
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(
-          regs.map(async (r) => {
-            await r.update().catch(() => {});
-            await r.unregister().catch(() => {});
-          })
-        );
-      }
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
-    } catch {
-      // ignore and reload
-    }
-    window.location.reload();
+    await performAppUpdate();
   };
 
   const handleSaveJson = async () => {
@@ -197,7 +182,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={handleUpdateApp}
           >
             <RefreshCw size={16} />
-            {updating ? t.updatingApp : `${t.updateApp} (v1.4.0)`}
+            {updating ? t.updatingApp : `${t.updateApp} (v${APP_VERSION})`}
           </button>
           <input
             ref={backupInputRef}

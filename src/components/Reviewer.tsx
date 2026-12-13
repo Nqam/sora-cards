@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
+  EyeOff,
   MoreVertical,
   Save,
   Star,
@@ -49,11 +50,12 @@ interface ReviewerProps {
   onLessonComplete?: () => void;
   onFlushAutoSave?: () => void;
   onAddExtraCards: (deckId: number, extraNew: number, extraReview: number) => Promise<void>;
+  onShowToast?: (msg: string) => void;
 }
 
 interface UndoEntry {
   prevCard: Card;
-  logId: number;
+  logId: number | null;
   prevCounts: Record<number, DailyDeckCounts>;
 }
 
@@ -75,6 +77,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   onLessonComplete,
   onFlushAutoSave,
   onAddExtraCards,
+  onShowToast,
 }) => {
   const t = translations[settings.language];
   const deck = decks.find((d) => d.id === deckId);
@@ -339,13 +342,29 @@ export const Reviewer: React.FC<ReviewerProps> = ({
     [card, ratings, dailyCounts, deckId, decks, isPracticeMode, onCardReviewed]
   );
 
+  const handleSuspendCard = useCallback(async () => {
+    if (!card) return;
+    const prevCard = card;
+    setUndoStack((s) => [...s.slice(-19), { prevCard, logId: null, prevCounts: dailyCounts }]);
+    if (isPracticeMode) {
+      setPracticeQueue((q) => q.slice(1));
+    }
+    setTurnKey((k) => k + 1);
+    await onUpdateCard({ ...card, queue: -1 });
+    onShowToast?.(t.cardExcludedToast);
+  }, [card, dailyCounts, isPracticeMode, onUpdateCard, onShowToast, t.cardExcludedToast]);
+
   const handleUndo = useCallback(async () => {
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
     setUndoStack((s) => s.slice(0, -1));
     setTurnKey((k) => k + 1);
-    await onUndoReview(last.prevCard, last.logId, last.prevCounts);
-  }, [undoStack, onUndoReview]);
+    if (last.logId === null) {
+      await onUpdateCard(last.prevCard);
+    } else {
+      await onUndoReview(last.prevCard, last.logId, last.prevCounts);
+    }
+  }, [undoStack, onUndoReview, onUpdateCard]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -412,13 +431,23 @@ export const Reviewer: React.FC<ReviewerProps> = ({
           </button>
         )}
         {card && (
-          <button
-            className="icon-btn"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-label="More"
-          >
-            <MoreVertical size={20} />
-          </button>
+          <>
+            <button
+              className="icon-btn"
+              onClick={handleSuspendCard}
+              aria-label={t.excludeCard}
+              title={t.excludeCard}
+            >
+              <EyeOff size={20} />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="More"
+            >
+              <MoreVertical size={20} />
+            </button>
+          </>
         )}
       </header>
 
@@ -489,7 +518,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
           </button>
           <button
             className="menu-item"
-            onClick={() => onUpdateCard({ ...card, queue: -1 })}
+            onClick={handleSuspendCard}
           >
             {t.suspendCard}
           </button>
