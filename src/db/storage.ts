@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import {
   AppSettings,
   Card,
@@ -235,9 +234,13 @@ export const storage = {
     await txDone(tx);
   },
 
-  // Reset deck progress
+  // Reset deck progress (including FSRS state & today's dailyCounts)
   async resetDeckProgress(deckId: number): Promise<void> {
-    const [decks, cards] = await Promise.all([getAll<Deck>('decks'), getAll<Card>('cards')]);
+    const [decks, cards, dailyCounts] = await Promise.all([
+      getAll<Deck>('decks'),
+      getAll<Card>('cards'),
+      storage.getDailyCounts(),
+    ]);
     const target = decks.find((d) => d.id === deckId);
     if (!target) return;
     const prefix = target.name + '::';
@@ -257,8 +260,15 @@ export const storage = {
         lapses: 0,
         stepIndex: 0,
         buriedUntilDay: undefined,
+        fsrs: undefined,
       }));
     await putMany('cards', updated);
+
+    const nextDaily = { ...dailyCounts };
+    for (const did of deckIds) {
+      delete nextDaily[did];
+    }
+    await storage.saveDailyCounts(nextDaily);
   },
 
   // Export & Import JSON backup (decks, noteTypes, notes, cards, revlog, settings)
@@ -317,6 +327,7 @@ export const storage = {
   },
 
   async exportBackupZipBlob(): Promise<Blob> {
+    const { default: JSZip } = await import('jszip');
     const zip = new JSZip();
     const json = await storage.exportBackupJson();
     zip.file('data.json', json);
@@ -345,6 +356,7 @@ export const storage = {
       return { ...res, mediaCount: 0 };
     }
 
+    const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(await file.arrayBuffer());
     const dataEntry = zip.file('data.json');
     if (!dataEntry) {

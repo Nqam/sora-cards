@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Card, DailyDeckCounts, Deck, ReviewLog } from '../types';
-import { computeDeckDueCounts, getAnkiDayNumber } from '../core/scheduler';
+import { computeAllDeckDueCounts, getAnkiDayNumber } from '../core/scheduler';
 import { Lang, translations } from '../i18n';
 
 interface DeckPickerProps {
@@ -85,6 +85,22 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
 
   const deckNamesSet = useMemo(() => new Set(decks.map((d) => d.name)), [decks]);
 
+  const parentsWithChildren = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of decks) {
+      const parts = d.name.split('::');
+      for (let i = 1; i < parts.length; i++) {
+        set.add(parts.slice(0, i).join('::'));
+      }
+    }
+    return set;
+  }, [decks]);
+
+  const dueCountsMap = useMemo(
+    () => computeAllDeckDueCounts(decks, cards, dailyCounts),
+    [decks, cards, dailyCounts]
+  );
+
   const visibleDecks = useMemo(() => {
     if (query.trim()) return sortedDecks;
     return sortedDecks.filter((d) => {
@@ -96,9 +112,6 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
       return true;
     });
   }, [sortedDecks, expanded, deckNamesSet, query]);
-
-  const hasChildren = (deckName: string) =>
-    decks.some((d) => d.name.startsWith(deckName + '::'));
 
   const toggleExpand = (e: React.MouseEvent, name: string) => {
     e.stopPropagation();
@@ -134,8 +147,7 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
         {searchOpen ? (
           <input
             autoFocus
-            className="input"
-            style={{ background: 'rgba(255,255,255,0.18)', color: '#fff', border: 'none', padding: '7px 10px' }}
+            className="input appbar-search"
             placeholder={t.search}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -167,7 +179,13 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
         </button>
       </header>
 
-      <div className="deck-list-scroll" onClick={() => setMenuDeck(null)}>
+      <div
+        className="deck-list-scroll"
+        onClick={() => {
+          setMenuDeck(null);
+          setFabOpen(false);
+        }}
+      >
         {decks.length === 0 ? (
           <div className="empty-state">
             <h2 style={{ margin: 0, fontSize: 20 }}>{t.noDecksTitle}</h2>
@@ -199,8 +217,8 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
               i === 0 ? false : deckNamesSet.has(parts.slice(0, i).join('::'))
             ).length;
             const shortName = parts[parts.length - 1];
-            const counts = computeDeckDueCounts(deck.id, decks, cards, dailyCounts);
-            const hasSub = hasChildren(deck.name);
+            const counts = dueCountsMap.get(deck.id) ?? { newCount: 0, learnCount: 0, reviewCount: 0 };
+            const hasSub = parentsWithChildren.has(deck.name);
             const isExpanded = expanded.has(deck.name);
 
             return (
@@ -243,7 +261,7 @@ export const DeckPicker: React.FC<DeckPickerProps> = ({
                     setMenuDeck({
                       deck,
                       x: Math.min(rect.right - 190, window.innerWidth - 200),
-                      y: Math.min(rect.bottom + 4, window.innerHeight - 210),
+                      y: Math.max(56, Math.min(rect.bottom + 4, window.innerHeight - 260)),
                     });
                   }}
                   aria-label="Deck options"

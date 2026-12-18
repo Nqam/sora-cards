@@ -12,7 +12,6 @@ import {
   ReviewLog,
 } from './types';
 import { storage } from './db/storage';
-import { importApkgFile } from './core/apkgImporter';
 import { loadDemoDeck } from './core/demoDeck';
 import { getAnkiDayNumber, getRemainingAvailableBeyondLimit } from './core/scheduler';
 import {
@@ -77,6 +76,7 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const lastVersionCheckRef = useRef(0);
 
   const isDark =
@@ -150,21 +150,26 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadAll]);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 3600);
-  };
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
 
   const scheduleAutoSave = useCallback(() => {
     setUnsavedFileChanges((c) => c + 1);
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(async () => {
+      saveTimerRef.current = null;
       const status = await autoSaveToLinkedFile();
       setAutoSaveStatus(status);
       if (status === 'saved') {
         setUnsavedFileChanges(0);
       }
-    }, 800);
+    }, 2500);
   }, []);
 
   useEffect(() => {
@@ -178,7 +183,11 @@ export function App() {
     };
     runVersionCheck();
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden' && linkedFileName) {
+      if (document.visibilityState === 'hidden') {
+        if (saveTimerRef.current) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
         autoSaveToLinkedFile().then((status) => {
           setAutoSaveStatus(status);
           if (status === 'saved') setUnsavedFileChanges(0);
@@ -189,7 +198,7 @@ export function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [linkedFileName]);
+  }, []);
 
   const enterApp = () => {
     sessionStorage.setItem('soracards_session_started', '1');
@@ -270,6 +279,7 @@ export function App() {
     if (!file) return;
     setImportState({ active: true, stage: 'unpacking', percent: 5 });
     try {
+      const { importApkgFile } = await import('./core/apkgImporter');
       const summary = await importApkgFile(file, (stage, percent) => {
         setImportState({ active: true, stage, percent });
       });
@@ -293,15 +303,29 @@ export function App() {
   };
 
   const handleCreateDeck = async (name: string) => {
-    const deck: Deck = {
-      id: Date.now(),
-      name,
-      options: { ...DEFAULT_DECK_OPTIONS },
-      createdAt: Date.now(),
-    };
-    await storage.putDeck(deck);
-    await loadAll();
-    scheduleAutoSave();
+    const existingByName = new Map(decks.map((d) => [d.name, d]));
+    const parts = name.split('::').map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    const toCreate: Deck[] = [];
+    let nextId = Date.now();
+    for (let i = 1; i <= parts.length; i++) {
+      const fullName = parts.slice(0, i).join('::');
+      if (!existingByName.has(fullName)) {
+        const d: Deck = {
+          id: nextId++,
+          name: fullName,
+          options: { ...DEFAULT_DECK_OPTIONS },
+          createdAt: Date.now(),
+        };
+        toCreate.push(d);
+        existingByName.set(fullName, d);
+      }
+    }
+    if (toCreate.length > 0) {
+      await storage.putDecks(toCreate);
+      await loadAll();
+      scheduleAutoSave();
+    }
   };
 
   const handleAddCard = async (deckId: number, front: string, back: string) => {
@@ -451,7 +475,7 @@ export function App() {
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            padding: '8px 12px',
+            padding: 'calc(8px + env(safe-area-inset-top)) 12px 8px',
             background: '#1565c0',
             color: '#fff',
             fontSize: 13,

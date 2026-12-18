@@ -95,6 +95,25 @@ body,
   text-overflow: ellipsis;
 }
 
+.appbar-search {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border: none;
+  padding: 7px 10px;
+}
+
+.appbar-search::placeholder {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;

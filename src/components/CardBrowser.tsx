@@ -1,8 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { EyeOff, Menu, RotateCcw, Search, Star, X } from 'lucide-react';
 import { Card, Deck, Note, NoteType } from '../types';
 import { getAnkiDayNumber, getSubdeckIds } from '../core/scheduler';
-import { renderCardContent } from '../core/templateRenderer';
+import { renderCardContent, resolveMediaUrlsInHtml } from '../core/templateRenderer';
 import { storage } from '../db/storage';
 import { Lang, translations } from '../i18n';
 import { CardFrame } from './CardFrame';
@@ -37,8 +37,26 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
   const [filter, setFilter] = useState<FilterMode>('all');
   const [deckFilter, setDeckFilter] = useState<number | 'all'>(initialDeckId ?? 'all');
   const [previewCard, setPreviewCard] = useState<Card | null>(null);
+  const [resolvedPreviewHtml, setResolvedPreviewHtml] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const [confirmExcludeCard, setConfirmExcludeCard] = useState<Card | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewBlobUrlsRef = useRef<string[]>([]);
+
+  const stopPreviewAudio = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+      previewBlobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      previewBlobUrlsRef.current = [];
+    };
+  }, []);
 
   const playPreviewSound = async (filename: string) => {
     try {
@@ -59,32 +77,34 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
   const ntMap = useMemo(() => new Map(noteTypes.map((nt) => [nt.id, nt])), [noteTypes]);
   const deckMap = useMemo(() => new Map(decks.map((d) => [d.id, d])), [decks]);
 
-  const filteredCards = useMemo(() => {
+  const allFilteredCards = useMemo(() => {
     const today = getAnkiDayNumber();
     const q = query.trim().toLowerCase();
     const subIds =
       deckFilter === 'all' ? null : getSubdeckIds(deckFilter, decks);
 
-    return cards
-      .filter((c) => {
-        if (subIds && !subIds.has(c.deckId)) return false;
-        if (filter === 'new' && c.queue !== 0) return false;
-        if (filter === 'suspended' && c.queue !== -1) return false;
-        if (filter === 'marked' && !c.marked) return false;
-        if (filter === 'due') {
-          const isDue =
-            c.queue === 1 || (c.queue === 2 && c.due <= today);
-          if (!isDue) return false;
-        }
-        if (q) {
-          const note = noteMap.get(c.noteId);
-          const text = (note?.fields.join(' ') ?? '').replace(/<[^>]*>/g, '').toLowerCase();
-          if (!text.includes(q)) return false;
-        }
-        return true;
-      })
-      .slice(0, 200);
+    return cards.filter((c) => {
+      if (subIds && !subIds.has(c.deckId)) return false;
+      if (filter === 'new' && c.queue !== 0) return false;
+      if (filter === 'suspended' && c.queue !== -1) return false;
+      if (filter === 'marked' && !c.marked) return false;
+      if (filter === 'due') {
+        const isDue = c.queue === 1 || (c.queue === 2 && c.due <= today);
+        if (!isDue) return false;
+      }
+      if (q) {
+        const note = noteMap.get(c.noteId);
+        const text = (note?.fields.join(' ') ?? '').replace(/<[^>]*>/g, '').toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
+    });
   }, [cards, decks, deckFilter, filter, query, noteMap]);
+
+  const filteredCards = useMemo(
+    () => allFilteredCards.slice(0, visibleLimit),
+    [allFilteredCards, visibleLimit]
+  );
 
   const strip = (s: string) =>
     s.replace(/\[sound:[^\]]+\]/g, '🔊').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -97,6 +117,27 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
     if (!note || !nt) return null;
     return renderCardContent(previewCard, note, nt, deck?.name ?? '');
   }, [previewCard, noteMap, ntMap, deckMap]);
+
+  useEffect(() => {
+    stopPreviewAudio();
+    previewBlobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    previewBlobUrlsRef.current = [];
+    if (!previewRendered) {
+      setResolvedPreviewHtml('');
+      return;
+    }
+    let cancelled = false;
+    resolveMediaUrlsInHtml(
+      previewRendered.backHtml,
+      storage.getMediaBlob,
+      previewBlobUrlsRef.current
+    ).then((html) => {
+      if (!cancelled) setResolvedPreviewHtml(html);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewCard?.id, previewRendered]);
 
   return (
     <>
@@ -135,12 +176,15 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
         </select>
       </div>
 
-      <div className="chip-row">
+      <div className="chip-row" style={{ alignItems: 'center' }}>
         {(['all', 'due', 'new', 'suspended', 'marked'] as FilterMode[]).map((m) => (
           <button
             key={m}
             className={`chip ${filter === m ? 'active' : ''}`}
-            onClick={() => setFilter(m)}
+            onClick={() => {
+              setFilter(m);
+              setVisibleLimit(100);
+            }}
           >
             {m === 'all'
               ? t.filterAll
@@ -153,6 +197,9 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
               : t.filterMarked}
           </button>
         ))}
+        <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+          {t.showingCardsCount(filteredCards.length, allFilteredCards.length)}
+        </span>
       </div>
 
       <div className="deck-list-scroll" style={{ paddingBottom: 20 }}>
@@ -204,6 +251,16 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
             );
           })
         )}
+        {filteredCards.length < allFilteredCards.length && (
+          <div style={{ padding: 14, textAlign: 'center' }}>
+            <button
+              className="btn-secondary"
+              onClick={() => setVisibleLimit((v) => v + 100)}
+            >
+              {t.loadMore}
+            </button>
+          </div>
+        )}
       </div>
 
       {previewCard && previewRendered && (
@@ -219,7 +276,7 @@ export const CardBrowser: React.FC<CardBrowserProps> = ({
             </div>
             <div style={{ padding: 10, background: 'var(--bg)', borderRadius: 8, maxHeight: '50dvh', overflowY: 'auto' }}>
               <CardFrame
-                html={previewRendered.backHtml}
+                html={resolvedPreviewHtml || previewRendered.backHtml}
                 css={previewRendered.css}
                 isDark={isDark}
                 onPlaySound={playPreviewSound}

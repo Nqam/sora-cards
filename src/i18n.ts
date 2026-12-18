@@ -148,6 +148,9 @@ export const translations = {
     confirmExcludeDesc:
       'Эта карточка больше не будет попадаться при повторениях. При необходимости её можно вернуть в разделе «Обзор карточек».',
     excludeConfirmBtn: 'Исключить',
+    showingCardsCount: (shown: number, total: number) => `Показано ${shown} из ${total}`,
+    loadMore: 'Показать ещё',
+    minShort: 'мин',
   },
   en: {
     appName: 'SoraCards',
@@ -294,5 +297,8 @@ export const translations = {
     confirmExcludeDesc:
       'This card will no longer appear in reviews. You can restore it anytime in Card Browser.',
     excludeConfirmBtn: 'Suspend',
+    showingCardsCount: (shown: number, total: number) => `Showing ${shown} of ${total}`,
+    loadMore: 'Show more',
+    minShort: 'm',
   },
 } as const;

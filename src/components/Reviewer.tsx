@@ -82,7 +82,6 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   const t = translations[settings.language];
   const deck = decks.find((d) => d.id === deckId);
   const [showAnswer, setShowAnswer] = useState(false);
-  const [typedAnswer, setTypedAnswer] = useState('');
   const [studiedInSession, setStudiedInSession] = useState(0);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -95,6 +94,8 @@ export const Reviewer: React.FC<ReviewerProps> = ({
   const [extraCountInput, setExtraCountInput] = useState('10');
   const [practiceQueue, setPracticeQueue] = useState<Card[]>([]);
 
+  const typedAnswerRef = useRef('');
+  const viewportRef = useRef<HTMLDivElement>(null);
   const cardStartMsRef = useRef(Date.now());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioSessionRef = useRef(0);
@@ -131,8 +132,8 @@ export const Reviewer: React.FC<ReviewerProps> = ({
 
   const rendered = useMemo(() => {
     if (!card || !note || !noteType || !cardDeck) return null;
-    return renderCardContent(card, note, noteType, cardDeck.name, typedAnswer);
-  }, [card, note, noteType, cardDeck, typedAnswer]);
+    return renderCardContent(card, note, noteType, cardDeck.name, '');
+  }, [card, note, noteType, cardDeck]);
 
   const playSound = useCallback(async (filename: string): Promise<void> => {
     try {
@@ -191,7 +192,8 @@ export const Reviewer: React.FC<ReviewerProps> = ({
     blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     blobUrlsRef.current = [];
     setShowAnswer(false);
-    setTypedAnswer('');
+    typedAnswerRef.current = '';
+    if (viewportRef.current) viewportRef.current.scrollTop = 0;
     setElapsedSec(0);
     ratingLockRef.current = false;
     cardStartMsRef.current = Date.now();
@@ -259,12 +261,27 @@ export const Reviewer: React.FC<ReviewerProps> = ({
     return () => window.clearInterval(id);
   }, [card?.id, settings.showTimer]);
 
-  const handleShowAnswer = useCallback(() => {
+  const handleShowAnswer = useCallback(async () => {
+    if (card && note && noteType && cardDeck && typedAnswerRef.current) {
+      const backWithTyped = renderCardContent(
+        card,
+        note,
+        noteType,
+        cardDeck.name,
+        typedAnswerRef.current
+      );
+      const resolved = await resolveMediaUrlsInHtml(
+        backWithTyped.backHtml,
+        storage.getMediaBlob,
+        blobUrlsRef.current
+      );
+      setResolvedBack(resolved);
+    }
     setShowAnswer(true);
     if (settings.autoPlayAudio && rendered && rendered.backSounds.length > 0) {
       playSoundQueue(rendered.backSounds);
     }
-  }, [settings.autoPlayAudio, rendered, playSoundQueue]);
+  }, [card, note, noteType, cardDeck, settings.autoPlayAudio, rendered, playSoundQueue]);
 
   const ratings = useMemo(() => {
     if (!card) return null;
@@ -534,7 +551,7 @@ export const Reviewer: React.FC<ReviewerProps> = ({
         </div>
       )}
 
-      <div className="card-viewport" onClick={() => setMenuOpen(false)}>
+      <div ref={viewportRef} className="card-viewport" onClick={() => setMenuOpen(false)}>
         {!card || !rendered ? (
           <div className="empty-state" style={{ marginTop: 32 }}>
             <CheckCircle2 size={56} color="var(--count-review)" />
@@ -622,7 +639,9 @@ export const Reviewer: React.FC<ReviewerProps> = ({
             css={rendered.css}
             isDark={isDark}
             onPlaySound={playSound}
-            onTypeChange={setTypedAnswer}
+            onTypeChange={(val) => {
+              typedAnswerRef.current = val;
+            }}
           />
         )}
       </div>

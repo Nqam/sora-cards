@@ -21,19 +21,24 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const todayDay = getAnkiDayNumber();
 
   const summary = useMemo(() => {
-    const todayLogs = revlogs.filter((r) => r.dayNum === todayDay);
-    const timeMins = Math.round(
-      todayLogs.reduce((s, r) => s + r.timeMs, 0) / 60_000
-    );
-    const passed = revlogs.filter((r) => r.rating >= 2).length;
+    const byDayCount = new Map<number, number>();
+    let todayTimeMs = 0;
+    let passed = 0;
+
+    for (const r of revlogs) {
+      byDayCount.set(r.dayNum, (byDayCount.get(r.dayNum) ?? 0) + 1);
+      if (r.dayNum === todayDay) todayTimeMs += r.timeMs;
+      if (r.rating >= 2) passed++;
+    }
+
+    const timeMins = Math.round(todayTimeMs / 60_000);
     const accuracy =
       revlogs.length > 0 ? Math.round((passed / revlogs.length) * 100) : 0;
 
-    const daysWithReviews = new Set(revlogs.map((r) => r.dayNum));
     let streak = 0;
     let d = todayDay;
-    if (!daysWithReviews.has(d) && daysWithReviews.has(d - 1)) d -= 1;
-    while (daysWithReviews.has(d)) {
+    if (!byDayCount.has(d) && byDayCount.has(d - 1)) d -= 1;
+    while (byDayCount.has(d)) {
       streak++;
       d--;
     }
@@ -41,7 +46,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
     const last7: { label: string; count: number }[] = [];
     for (let i = 6; i >= 0; i--) {
       const day = todayDay - i;
-      const count = revlogs.filter((r) => r.dayNum === day).length;
+      const count = byDayCount.get(day) ?? 0;
       const dt = new Date(Date.now() - i * 86_400_000);
       last7.push({
         label: dt.toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'en-US', {
@@ -65,7 +70,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
     }
 
     return {
-      todayCount: todayLogs.length,
+      todayCount: byDayCount.get(todayDay) ?? 0,
       timeMins,
       accuracy,
       streak,
@@ -92,7 +97,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
             <div className="stat-lbl">{t.statsTodayCards}</div>
           </div>
           <div className="stat-card">
-            <div className="stat-val">{summary.timeMins}m</div>
+            <div className="stat-val">
+              {summary.timeMins} {t.minShort}
+            </div>
             <div className="stat-lbl">{t.statsTodayTime}</div>
           </div>
           <div className="stat-card">
@@ -123,6 +130,17 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       rx={4}
                       fill="var(--primary)"
                     />
+                    {item.count > 0 && (
+                      <text
+                        x={x + 12}
+                        y={Math.max(10, y - 4)}
+                        textAnchor="middle"
+                        fontSize="9"
+                        fill="var(--text-secondary)"
+                      >
+                        {item.count}
+                      </text>
+                    )}
                     <text
                       x={x + 12}
                       y={108}

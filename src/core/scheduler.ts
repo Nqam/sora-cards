@@ -531,6 +531,80 @@ export function computeDeckDueCounts(
   };
 }
 
+/** Single-pass O(C + D) due-count computation for all decks in DeckPicker */
+export function computeAllDeckDueCounts(
+  decks: Deck[],
+  cards: Card[],
+  dailyCounts: Record<number, DailyDeckCounts>,
+  nowMs = Date.now()
+): Map<number, DeckDueCounts> {
+  const todayDay = getAnkiDayNumber(nowMs);
+  const deckById = new Map(decks.map((d) => [d.id, d]));
+  const deckByName = new Map(decks.map((d) => [d.name, d]));
+  const rawPerDeck = new Map<number, { n: number; l: number; r: number }>();
+
+  for (const d of decks) {
+    rawPerDeck.set(d.id, { n: 0, l: 0, r: 0 });
+  }
+
+  for (const raw of cards) {
+    const c = normalizeBuriedCard(raw, todayDay);
+    if (c.queue === -1 || c.queue === -2) continue;
+    const deck = deckById.get(c.deckId);
+    if (!deck) continue;
+    const bucket = rawPerDeck.get(c.deckId)!;
+    if (c.queue === 0) {
+      bucket.n++;
+    } else if (c.queue === 1) {
+      const opts = deck.options ?? DEFAULT_DECK_OPTIONS;
+      if (c.due <= nowMs + opts.learnAheadMinutes * 60_000) {
+        bucket.l++;
+      }
+    } else if (c.queue === 2 && c.due <= todayDay) {
+      bucket.r++;
+    }
+  }
+
+  // Roll up child deck raw counts into ancestor decks
+  const rolledRaw = new Map<number, { n: number; l: number; r: number }>();
+  for (const d of decks) {
+    rolledRaw.set(d.id, { ...rawPerDeck.get(d.id)! });
+  }
+  for (const d of decks) {
+    const own = rawPerDeck.get(d.id)!;
+    if (own.n === 0 && own.l === 0 && own.r === 0) continue;
+    const parts = d.name.split('::');
+    for (let i = 1; i < parts.length; i++) {
+      const anc = deckByName.get(parts.slice(0, i).join('::'));
+      if (anc) {
+        const ab = rolledRaw.get(anc.id)!;
+        ab.n += own.n;
+        ab.l += own.l;
+        ab.r += own.r;
+      }
+    }
+  }
+
+  const result = new Map<number, DeckDueCounts>();
+  for (const d of decks) {
+    const raw = rolledRaw.get(d.id)!;
+    const opts = d.options ?? DEFAULT_DECK_OPTIONS;
+    const todayStat = dailyCounts[d.id];
+    const isToday = Boolean(todayStat && todayStat.dayNum === todayDay);
+    const newUsed = isToday ? todayStat.newStudied : 0;
+    const revUsed = isToday ? todayStat.reviewStudied : 0;
+    const extraNew = isToday ? (todayStat.extraNew ?? 0) : 0;
+    const extraRev = isToday ? (todayStat.extraReview ?? 0) : 0;
+
+    result.set(d.id, {
+      newCount: Math.min(raw.n, Math.max(0, opts.newPerDay + extraNew - newUsed)),
+      learnCount: raw.l,
+      reviewCount: Math.min(raw.r, Math.max(0, opts.reviewsPerDay + extraRev - revUsed)),
+    });
+  }
+  return result;
+}
+
 export function getRemainingAvailableBeyondLimit(
   rootDeckId: number,
   decks: Deck[],
